@@ -1,0 +1,84 @@
+<div class="layout">
+  <header class="brand">
+    <h1 class="brand__title">JSON Viewer para Angular&nbsp;15</h1>
+    <p class="brand__text">Muestra, busca y edita JSON dentro de tu aplicación.</p>
+    <code class="brand__install">{{ installCommand }}</code>
+  </header>
+
+  <main class="content">
+    <section class="demo" aria-labelledby="demo-title">
+      <div class="demo__bar">
+        <h2 class="demo__title" id="demo-title">Un tren nocturno, en JSON</h2>
+        <div class="demo__buttons">
+          <button type="button" class="button" [disabled]="viewer.editing" (click)="viewer.expandAll()">Expandir todo</button>
+          <button type="button" class="button" [disabled]="viewer.editing" (click)="viewer.collapseAll()">Contraer todo</button>
+          <button type="button" class="button" (click)="restore()">Restaurar</button>
+          <button type="button" class="button button--main" [disabled]="!options.editable || viewer.editing"
+            (click)="viewer.edit()">Editar JSON</button>
+        </div>
+      </div>
+      <div class="demo__sheet" [class.demo__sheet--dark]="options.dark">
+        <div class="demo__scroll">
+          <jv-json-viewer
+            #viewer
+            [value]="train"
+            [selectedKey]="selectedKey"
+            [searchable]="options.searchable"
+            [showLineNumbers]="options.showLineNumbers"
+            [copyable]="options.copyable"
+            [editable]="options.editable"
+            [defaultDepth]="options.defaultDepth"
+            [lang]="options.lang"
+            [errorPointers]="errorPointers"
+            [regions]="regions"
+            [actions]="options.actions ? wifiActions : noActions"
+            (keySelect)="onKeySelect($event)"
+            (valueEdit)="onValueEdit($event)"
+            (editingChange)="log('editingChange', $event)"
+            (copied)="log('copied', $event)"
+            (lineAction)="onLineAction($event)"
+            (regionSelect)="log('regionSelect', $event)"></jv-json-viewer>
+        </div>
+      </div>
+    </section>
+
+    <section class="code" aria-labelledby="code-title">
+      <h2 class="heading" id="code-title">Tu plantilla, con estas opciones</h2>
+      <pre class="code__text" tabindex="0" aria-labelledby="code-title">{{ code }}</pre>
+    </section>
+
+    <section class="events" aria-labelledby="events-title">
+      <h2 class="heading" id="events-title">Eventos que emite el visor</h2>
+      <p class="events__empty" *ngIf="!events.length">Pulsa una clave, copia un valor o edita el JSON para ver los eventos.</p>
+      <ol class="events__list" *ngIf="events.length" aria-live="polite">
+        <li class="events__item" *ngFor="let event of events; trackBy: trackEvent">
+          <strong>{{ event.output }}</strong>
+          <code [title]="event.payload">{{ event.payload }}</code>
+        </li>
+      </ol>
+    </section>
+  </main>
+
+  <section class="options" aria-labelledby="options-title">
+    <h2 class="heading" id="options-title">Opciones</h2>
+    <label class="option" *ngFor="let toggle of toggles">
+      <input type="checkbox" class="option__switch" [checked]="options[toggle.name]"
+        (change)="setToggle(toggle.name, $any($event.target).checked)">
+      <span class="option__label">{{ toggle.label }}</span>
+      <span class="option__hint">{{ toggle.hint }}</span>
+    </label>
+    <div class="options__selects">
+      <label class="select">Idioma
+        <select [value]="options.lang" (change)="setLang($any($event.target).value)">
+          <option value="es">Español</option>
+          <option value="en">Inglés</option>
+        </select>
+      </label>
+      <label class="select">Niveles abiertos
+        <select (change)="setDepth($any($event.target).value)">
+          <option *ngFor="let depth of depths" [value]="depth" [selected]="depth === options.defaultDepth">{{ depth }}</option>
+        </select>
+      </label>
+    </div>
+  </section>
+</div>

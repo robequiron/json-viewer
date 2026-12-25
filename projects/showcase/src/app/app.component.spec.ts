@@ -1,0 +1,60 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { JsonViewerModule } from '@robequiron/json-viewer';
+import { AppComponent } from './app.component';
+import { NIGHT_TRAIN, overbookedPointers, restaurantPointer } from './night-train.example';
+
+describe('Showcase', () => {
+  let fixture: ComponentFixture<AppComponent>;
+  let host: HTMLElement;
+
+  function lineAt(pointer: string): HTMLElement {
+    return host.querySelector<HTMLElement>(`[data-pointer="${pointer}"] > .jv__line`)!;
+  }
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ declarations: [AppComponent], imports: [JsonViewerModule] });
+    fixture = TestBed.createComponent(AppComponent);
+    host = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+  });
+
+  it('enseña el ejemplo con su error y su tramo', () => {
+    expect(lineAt('#/coches/1/reservas').classList).toContain('jv__line--error');
+    expect(lineAt('#/coches/2').querySelector('.jv__region')?.textContent).toContain('restaurante.json');
+  });
+
+  it('la acción propia cambia el wifi sin tocar el ejemplo original', () => {
+    lineAt('#/coches/1/wifi').querySelector<HTMLElement>('.jv__action')!.click();
+    fixture.detectChanges();
+    expect(lineAt('#/coches/1/wifi').textContent).toContain('true');
+    expect(NIGHT_TRAIN.coches[1].wifi).toBeFalse();
+    expect(host.querySelector('.events__item')?.textContent).toContain('lineAction');
+    fixture.componentInstance.restore();
+    fixture.detectChanges();
+    expect(lineAt('#/coches/1/wifi').textContent).toContain('false');
+  });
+
+  it('las opciones cambian el visor y el código', () => {
+    fixture.componentInstance.setToggle('searchable', false);
+    fixture.componentInstance.setToggle('errors', false);
+    fixture.detectChanges();
+    expect(host.querySelector('.jv-search')).toBeNull();
+    expect(host.querySelector('.jv__line--error')).toBeNull();
+    expect(host.querySelector('.code__text')?.textContent).toContain('[searchable]="false"');
+    expect(host.querySelector('.code__text')?.textContent).not.toContain('errorPointers');
+  });
+
+  it('al quitar la edición se sale del modo edición', () => {
+    const { viewer } = fixture.componentInstance;
+    viewer.edit();
+    fixture.componentInstance.setToggle('editable', false);
+    expect(viewer.editing).toBeFalse();
+  });
+
+  it('acepta cualquier JSON editado', () => {
+    for (const train of [null, 3, [], { coches: 'x' }, { coches: [null, 1] }]) {
+      expect(overbookedPointers(train).size).toBe(0);
+      expect(restaurantPointer(train)).toBeNull();
+    }
+  });
+});

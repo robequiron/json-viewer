@@ -1,0 +1,46 @@
+@import '@fontsource/hanken-grotesk/latin-400.css';
+@import '@fontsource/hanken-grotesk/latin-600.css';
+@import '@fontsource/hanken-grotesk/latin-700.css';
+@import '@fontsource/jetbrains-mono/latin-400.css';
+
+// Grises fríos y azul marino, con un azul más vivo solo para lo que está activo
+:root {
+  --navy: #16213a;
+  --navy-raised: #22304f;
+  --navy-line: #35466b;
+  --navy-text: #e6ebf5;
+  --navy-soft: #a5b2cb;
+  --blue: #2f5fc4;
+  --blue-light: #8fb2f5;
+  --page: #e9ecf1;
+  --sheet: #fff;
+  --line: #ccd3de;
+  --ink: #18223a;
+  --ink-soft: #566279;
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 400 1rem/1.5 'Hanken Grotesk', 'Avenir Next', sans-serif;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}

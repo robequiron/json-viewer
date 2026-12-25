@@ -5,10 +5,13 @@
   "description": "Workspace de la librería @robequiron/json-viewer",
   "scripts": {
     "ng": "ng",
+    "start": "ng serve showcase --open",
     "build": "ng build json-viewer",
     "build:prod": "ng build json-viewer --configuration production",
+    "build:showcase": "ng build showcase",
     "test": "ng test json-viewer",
-    "test:ci": "ng test json-viewer --watch=false --browsers=ChromeHeadless --code-coverage"
+    "test:ci": "ng test json-viewer --watch=false --browsers=ChromeHeadless --code-coverage",
+    "test:showcase": "ng test showcase --watch=false --browsers=ChromeHeadless"
   },
   "dependencies": {
     "@angular/common": "~15.2.9",
@@ -24,6 +27,8 @@
     "@angular/cli": "~15.2.9",
     "@angular/compiler-cli": "~15.2.9",
     "@angular/platform-browser-dynamic": "~15.2.9",
+    "@fontsource/hanken-grotesk": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "@types/jasmine": "~4.3.0",
     "jasmine-core": "~4.5.0",
     "karma": "~6.4.0",

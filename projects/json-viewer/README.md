@@ -327,6 +327,16 @@ jv-json-viewer {
 }
 ```
 
+## Showcase
+
+El repositorio incluye una aplicación de demostración (`projects/showcase`) con un ejemplo en el que
+se prueban las opciones del visor y se ve el código que corresponde a cada una:
+
+```bash
+npm install
+npm start           # abre http://localhost:4200
+```
+
 ## Compilar
 
 ```bash
