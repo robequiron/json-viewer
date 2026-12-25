@@ -2,7 +2,8 @@
 
 Visor de JSON para Angular 15, sin dependencias: plegado por bloques, resaltado de
 sintaxis, números de línea, selección de claves, marcas de error y modo edición
-opcional con detección de errores de sintaxis y de claves repetidas. Textos en
+opcional con detección de errores de sintaxis y de claves repetidas. Con un esquema JSON Schema
+2020-12, marca los errores y cambia cada valor desde su línea. Textos en
 español e inglés, y traducible a cualquier idioma con un fichero JSON.
 
 ## Instalación
@@ -51,12 +52,14 @@ Las claves usan el formato JSON Pointer con `#` delante: `#` es la raíz y
 | Input | Tipo | Por defecto | Qué hace |
 | --- | --- | --- | --- |
 | `value` | `unknown` | — | JSON que se muestra |
+| `schema` | `JvSchema \| null` | — | Esquema JSON Schema 2020-12: marca los errores y, con `editable`, pone un control en cada valor ([más abajo](#esquema-schema)) |
 | `selectedKey` | `string \| null` | `null` | Bloque resaltado; se despliega su camino y se desplaza hasta él |
 | `errorPointers` | `Set<string>` | vacío | Claves marcadas con error |
 | `defaultDepth` | `number` | `2` | Niveles desplegados al empezar (0 = solo la raíz) |
 | `showLineNumbers` | `boolean` | `true` | Números de línea, en lectura y en edición |
-| `editable` | `boolean` | `false` | Permite pasar a modo edición con `edit()` |
-| `searchable` | `boolean` | `true` | Buscador de claves y valores encima del JSON |
+| `editable` | `boolean` | `false` | Permite pasar a modo edición con `edit()` y, con `schema`, cambiar los valores desde su línea |
+| `searchable` | `boolean` | `true` | Buscador de claves y valores, con el botón de la lupa ([más abajo](#buscador)) |
+| `lineNavigation` | `boolean` | `true` | Ir a una línea por su número con **Ctrl/⌘ + G** o con el botón de arriba a la derecha ([más abajo](#ir-a-una-línea)) |
 | `copyable` | `boolean` | `true` | Botones de copiar en cada línea, al pasar el ratón (activa o quita los dos) |
 | `copyValue` | `boolean` | `true` | Botón «Copiar valor» |
 | `copyPath` | `boolean` | `true` | Botón «Copiar ruta» |
@@ -70,7 +73,7 @@ Las claves usan el formato JSON Pointer con `#` delante: `#` es la raíz y
 | Output | Valor | Cuándo |
 | --- | --- | --- |
 | `keySelect` | `string` | Al pulsar una clave: su puntero (`#/config/columns`) |
-| `valueEdit` | `unknown` | Al aplicar un JSON editado y válido |
+| `valueEdit` | `unknown` | Al aplicar un JSON editado y válido, o al cambiar un valor desde su línea: siempre el JSON completo |
 | `editingChange` | `boolean` | Al entrar (`true`) o salir (`false`) del modo edición |
 | `copied` | `JvCopyEvent` | Tras copiar: `{ pointer, kind: 'value' \| 'path', text }` |
 | `lineAction` | `JvLineActionEvent` | Al pulsar una acción propia: `{ action, pointer, path, key, value }` |
@@ -78,15 +81,30 @@ Las claves usan el formato JSON Pointer con `#` delante: `#` es la raíz y
 ### Métodos
 
 `edit()`, `cancelEdit()`, `applyEdit()`, `expandAll()`, `collapseAll()`, `search(texto)`,
-`goToMatch(1 | -1)`.
+`goToMatch(1 | -1)`, `goToLine(numero)`, `openSearch()`,
+`openLineRequest()`, `closeTool()`.
 
 ### Buscador
+
+Arriba a la derecha hay dos botones: buscar e ir a una línea. Al pulsar uno, su casilla ocupa el sitio de los dos; al
+cerrarla con **Esc** o con la cruz, vuelven los botones y se borra la búsqueda.
 
 Busca el texto en las claves y en los valores, sin distinguir mayúsculas. Resalta las
 coincidencias, abre los bloques que las contienen (sin cambiar lo que el usuario había
 plegado) y muestra la posición: «2 de 5». **Enter** va al siguiente resultado,
-**Mayús + Enter** al anterior y **Esc** borra la búsqueda. Al cambiar el JSON, los
+**Mayús + Enter** al anterior y **Esc** cierra el buscador. Al cambiar el JSON, los
 resultados se recalculan.
+
+### Ir a una línea
+
+**Ctrl + G** o **⌘ + G**, en lectura y en edición, pide un número de línea. **Enter** va a ella y la resalta, y
+**Esc** cierra. En lectura se abren los bloques plegados que la contienen; en edición, el cursor queda al principio de
+la línea. Un número mayor que el de la última línea va a la última.
+
+En los navegadores ese atajo es «buscar siguiente», así que el visor solo lo usa cuando el foco está dentro de él (por
+ejemplo, tras pulsar en el JSON); en el resto de la página sigue siendo el del navegador. También se puede usar el
+botón de la esquina superior derecha del visor o, desde la aplicación, `openLineRequest()` (pide el número) y
+`goToLine(numero)` (va directamente). Con `[lineNavigation]="false"` se quitan el atajo y el botón.
 
 ### Copiar
 
@@ -142,6 +160,55 @@ onLineAction(event: JvLineActionEvent): void {
 
 Las acciones se muestran aunque `[copyable]` esté a `false`.
 
+## Esquema (`schema`)
+
+`[schema]` recibe un esquema [JSON Schema 2020-12](https://json-schema.org/draft/2020-12) del JSON que se muestra:
+
+```ts
+import { JvSchema } from '@robequiron/json-viewer';
+
+config = { theme: 'dark', color: '#d5d4ce', visible: true, columns: 3, tags: ['new'] };
+schema: JvSchema = {
+  type: 'object',
+  properties: {
+    theme: { enum: ['light', 'dark'] },
+    color: { type: 'string', format: 'color' },
+    visible: { type: 'boolean' },
+    columns: { type: 'integer', minimum: 1, maximum: 12 },
+    tags: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1 } },
+  },
+};
+```
+
+```html
+<jv-json-viewer [value]="config" [schema]="schema" [editable]="true" (valueEdit)="config = $event"></jv-json-viewer>
+```
+
+Los valores que no cumplen el esquema se marcan como error, y al pasar el ratón por su línea se ve el motivo.
+Con `[editable]="true"`, además, cada valor se cambia desde su línea:
+
+| En el esquema | Control |
+| --- | --- |
+| `enum`, u `oneOf`/`anyOf` con un `const` en cada opción (`title` le pone nombre) | Lista de valores |
+| `type: 'boolean'` | Casilla |
+| `type: 'string'` con `format: 'color'` | Muestra del color que abre el selector |
+| `type: 'number'` o `'integer'` | Campo de número, con `minimum`, `maximum` y `multipleOf` |
+| `type: 'string'` | Campo de texto (si el texto no tiene saltos de línea) |
+| `type: 'array'` con `items` o `prefixItems` | Botones de añadir y quitar elementos, al pasar el ratón; respetan `minItems` y `maxItems` |
+
+- Cada cambio emite `valueEdit` con el JSON completo ya cambiado. El visor no modifica `value`: el cambio se ve
+  cuando la aplicación le pasa el JSON nuevo.
+- Un número o un texto que no cumple el esquema no se guarda: el motivo aparece al lado. **Enter** guarda y
+  **Esc** deshace.
+- Un elemento nuevo se crea con su `default` o, si no tiene, con su primer valor posible o con sus propiedades
+  obligatorias vacías.
+- `readOnly: true` quita los controles de un valor y de todo lo que contiene.
+- El modo edición (`edit()`) avisa de lo que no cumple el esquema y marca su línea, pero deja aplicarlo.
+- Los `$ref` tienen que apuntar dentro del propio esquema (`#/$defs/…`, `$anchor` o `$id`): el visor no descarga
+  nada. Si uno no se encuentra, avisa en la consola y esa parte no se comprueba.
+- `format` no se comprueba (en 2020-12 es informativo). `color` no es un formato del estándar: lo usa el visor, y
+  admite cualquier color CSS. Los vocabularios propios (`$vocabulary`) no se tienen en cuenta.
+
 ## Tramos señalados (`regions`)
 
 `[regions]` marca bloques del JSON con un **fondo gris** (y una raya a la izquierda) y pone en su primera línea una **etiqueta** que se puede pulsar. Sirve, por ejemplo, para indicar que un bloque viene de otro fichero. Los tramos se pueden anidar: el fondo se suma y se ve más oscuro. Al pulsar la etiqueta se emite `regionSelect` con el tramo.
@@ -174,7 +241,7 @@ Colores: `--jv-color-region` (fondo) y `--jv-color-region-border` (raya y borde 
 
 En modo edición: **Ctrl/⌘ + Enter** aplica, **Esc** cancela y **Tab** inserta dos espacios.
 No se puede aplicar un JSON con errores de sintaxis ni con claves repetidas; la línea
-del error se marca en rojo.
+del error se marca en rojo. Si no cumple `[schema]`, solo avisa.
 
 ## Traducciones
 
@@ -209,6 +276,10 @@ Los textos están en ficheros JSON, uno por idioma, en `i18n/` dentro del paquet
 }
 ```
 
+- `es.json` tiene además los textos de `[schema]`: `chooseValue`, `chooseColor`, `addItem`, `removeItem`,
+  `invalidSchema` y los errores, que empiezan por `schema` (`schemaType`, `schemaRequired`…). Son opcionales: los
+  que falten en una traducción salen en español.
+- También son opcionales los de ir a una línea: `goToLine`, `lineRange` y `go`, y el de cerrar: `close`.
 - Los datos van en huecos entre llaves: `{count}`, `{line}`, `{column}`, `{key}`,
   `{path}`, `{more}`, `{location}`, `{detail}`, `{current}`. Se traducen los textos, nunca las
   claves ni los huecos.
@@ -295,6 +366,7 @@ token `JV_TEXTS` → español.
 
 | Export | Qué es |
 | --- | --- |
+| `JvSchema`, `JvSchemaObject` | Tipos de un esquema |
 | `JvTexts`, `JvPlural` | Tipos de un fichero de traducción |
 | `JV_TEXTS` | Token con los textos por defecto de la aplicación |
 | `JV_TEXTS_ES`, `JV_TEXTS_EN`, `JV_I18N` | Textos incluidos |
@@ -317,6 +389,7 @@ PrimeNG si existen (`--primary-color`, `--surface-border`…).
 | `--jv-color-selected`, `--jv-color-hover` | Fondo del bloque seleccionado y al pasar el ratón |
 | `--jv-color-text-selection` | Fondo del texto seleccionado en el modo edición. Tiene que ser semitransparente (por defecto `rgba(59, 130, 246, 0.25)`): uno opaco tapa el texto |
 | `--jv-color-error` | Errores |
+| `--jv-color-warning` | Aviso del esquema en el modo edición |
 | `--jv-color-match`, `--jv-color-match-current` | Resaltado de la búsqueda y del resultado actual |
 | `--jv-color-border`, `--jv-color-badge`, `--jv-color-gutter` | Bordes, resúmenes plegados, fondo |
 

@@ -1,9 +1,13 @@
 /** Opciones del visor que se pueden cambiar en la demostración. */
 export interface ViewerOptions {
   searchable: boolean;
+  /** Ir a una línea por su número ([lineNavigation]). */
+  lineNavigation: boolean;
   showLineNumbers: boolean;
   copyable: boolean;
   editable: boolean;
+  /** Pasa el esquema del tren: controles en cada línea y errores del esquema ([schema]). */
+  schema: boolean;
   /** Marca los coches con más reservas que plazas ([errorPointers]). */
   errors: boolean;
   /** Señala el bloque que viene de otro fichero ([regions]). */

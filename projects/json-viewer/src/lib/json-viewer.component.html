@@ -1,14 +1,26 @@
+<!-- Barra de arriba (lectura y edición): los botones de buscar e ir a una línea o, al pulsar uno, su casilla -->
+<div class="jv-tools" *ngIf="(searchable || lineNavigation) && lineCount" [ngSwitch]="visibleTool">
+  <ng-container *ngSwitchCase="'search'"><ng-container *ngTemplateOutlet="searchTpl"></ng-container></ng-container>
+  <ng-container *ngSwitchCase="'line'"><ng-container *ngTemplateOutlet="lineRequestTpl"></ng-container></ng-container>
+  <ng-container *ngSwitchDefault>
+    <button type="button" class="jv-tools__open jv-tools__open--search" *ngIf="searchable" [title]="t.search"
+      [attr.aria-label]="t.search" (click)="openSearch()"><ng-container *ngTemplateOutlet="searchIcon"></ng-container></button>
+    <button type="button" class="jv-tools__open jv-tools__open--line" *ngIf="lineNavigation" [title]="t.goToLine"
+      [attr.aria-label]="t.goToLine" (click)="openLineRequest()"><ng-container *ngTemplateOutlet="lineIcon"></ng-container></button>
+  </ng-container>
+</div>
+
 <!-- Modo edición: el JSON como texto -->
 <div class="jv-edit" *ngIf="editing; else viewTpl">
-  <ng-container *ngIf="searchable"><ng-container *ngTemplateOutlet="searchTpl"></ng-container></ng-container>
   <div class="jv-edit__editor" [class.jv-edit__editor--error]="draftError">
     <!-- Números de línea del texto (mismo tamaño de letra y alto de línea que el textarea) -->
     <div class="jv-edit__ln" *ngIf="showLineNumbers" aria-hidden="true">
-      <span *ngFor="let n of draftLineNumbers" [class.jv-edit__ln--error]="n === draftErrorLine">{{ n }}</span>
+      <span *ngFor="let n of draftLineNumbers" [class.jv-edit__ln--error]="n === draftErrorLine"
+        [class.jv-edit__ln--warning]="n === draftWarningLine">{{ n }}</span>
     </div>
     <!-- El texto coloreado va detrás; el área de texto, encima y con letra transparente -->
     <div class="jv-edit__stack">
-      <pre class="jv-edit__highlight" #highlight aria-hidden="true"><ng-container *ngFor="let segment of draftSegments; trackBy: trackPart"><mark *ngIf="segment.match; else plainSegment" class="jv__mark" [class.jv__mark--current]="segment.current"><span [ngClass]="segment.cssClass">{{ segment.text }}</span></mark><ng-template #plainSegment><span [ngClass]="segment.cssClass">{{ segment.text }}</span></ng-template></ng-container></pre>
+      <pre class="jv-edit__highlight" #highlight aria-hidden="true"><span class="jv-edit__target" *ngIf="targetLine !== null" [style.--jv-target-line]="targetLine"></span><ng-container *ngFor="let segment of draftSegments; trackBy: trackPart"><mark *ngIf="segment.match; else plainSegment" class="jv__mark" [class.jv__mark--current]="segment.current"><span [ngClass]="segment.cssClass">{{ segment.text }}</span></mark><ng-template #plainSegment><span [ngClass]="segment.cssClass">{{ segment.text }}</span></ng-template></ng-container></pre>
       <textarea
         class="jv-edit__area"
         [value]="draft"
@@ -21,8 +33,9 @@
     </div>
   </div>
   <div class="jv-edit__bar">
-    <span class="jv-edit__status" [class.jv-edit__status--error]="draftError">
-      {{ draftError ?? t.valid }}
+    <span class="jv-edit__status" [class.jv-edit__status--error]="draftError"
+      [class.jv-edit__status--warning]="draftWarning">
+      {{ draftError ?? draftWarning ?? t.valid }}
     </span>
     <span class="jv-edit__hint">{{ t.shortcuts }}</span>
     <button type="button" class="jv-edit__btn" (click)="cancelEdit()">{{ cancelText ?? t.cancel }}</button>
@@ -36,9 +49,7 @@
 
 <!-- Modo lectura -->
 <ng-template #viewTpl>
-  <ng-container *ngIf="searchable && root"><ng-container *ngTemplateOutlet="searchTpl"></ng-container></ng-container>
-
-  <div class="jv" [class.jv--no-ln]="!showLineNumbers" *ngIf="root; else emptyTpl">
+  <div class="jv" tabindex="-1" [class.jv--no-ln]="!showLineNumbers" *ngIf="root; else emptyTpl">
     <ng-container *ngTemplateOutlet="nodeTpl; context: { $implicit: root }"></ng-container>
   </div>
 </ng-template>
@@ -56,6 +67,8 @@
     <!-- Línea de apertura (o la línea completa si es primitivo / está plegado / está vacío) -->
     <div
       class="jv__line"
+      [class.jv__line--target]="node.line === targetLine"
+      [attr.title]="schemaErrorOf(node)"
       [class.jv__line--error]="hasError(node)"
       [class.jv__line--match]="matchOf(node)"
       [class.jv__line--current]="isCurrentMatch(node)">
@@ -82,10 +95,13 @@
 
       <ng-container [ngSwitch]="node.kind">
         <ng-container *ngSwitchCase="'primitive'">
-          <span [ngClass]="node.cssClass"><ng-container
-            *ngIf="matchOf(node)?.valueParts as parts; else plainValue"><ng-container
+          <ng-container *ngIf="fieldOf(node) as field; else plainValue">
+            <ng-container *ngTemplateOutlet="fieldTpl; context: { $implicit: node, field: field, plainValue: plainValue }"></ng-container>
+          </ng-container><ng-template #plainValue><span [ngClass]="node.cssClass"><ng-container
+            *ngIf="matchOf(node)?.valueParts as parts; else plainText"><ng-container
             *ngFor="let p of parts; trackBy: trackPart"><mark *ngIf="p.match; else txt" class="jv__mark">{{ p.text }}</mark><ng-template #txt>{{ p.text }}</ng-template></ng-container></ng-container><ng-template
-            #plainValue>{{ node.display }}</ng-template></span><span class="jv__punct" *ngIf="!node.last">,</span>
+            #plainText>{{ node.display }}</ng-template></span></ng-template><span class="jv__punct" *ngIf="!node.last">,</span>
+          <span class="jv__field-error" role="alert" *ngIf="fieldErrors.get(node.pointer) as message">{{ message }}</span>
         </ng-container>
         <ng-container *ngSwitchDefault>
           <span class="jv__punct" (click)="node.depth > 0 && keySelect.emit(node.pointer)">{{ open(node) }}</span>
@@ -107,7 +123,7 @@
       </button>
 
       <!-- Copiar valor / ruta: aparecen al pasar el ratón por la línea -->
-      <span class="jv__actions" *ngIf="(copyable && (copyValue || copyPath)) || limitedActions.length">
+      <span class="jv__actions" *ngIf="(copyable && (copyValue || copyPath)) || limitedActions.length || (editable && fieldOf(node))">
         <button type="button" class="jv__copy" *ngIf="copyable && copyValue" (click)="copyNodeValue(node)"
           [title]="isCopied(node, 'value') ? t.copied : t.copyValue" [attr.aria-label]="t.copyValue">
           <svg *ngIf="!isCopied(node, 'value'); else okIcon" viewBox="0 0 16 16" aria-hidden="true">
@@ -128,6 +144,17 @@
           <span *ngIf="action.text" class="jv__action-text">{{ action.text }}</span>
           <span *ngIf="!action.icon && !action.text" class="jv__action-text">{{ action.name }}</span>
         </button>
+        <!-- Elementos de un array ([schema]) -->
+        <ng-container *ngIf="editable && fieldOf(node) as field">
+          <button type="button" class="jv__copy jv__add" *ngIf="field.canAddItem" (click)="addItem(node, field)"
+            [title]="t.addItem" [attr.aria-label]="t.addItem">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+          </button>
+          <button type="button" class="jv__copy jv__remove" *ngIf="field.canRemove" (click)="removeItem(node)"
+            [title]="t.removeItem" [attr.aria-label]="t.removeItem">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" /></svg>
+          </button>
+        </ng-container>
       </span>
     </div>
 
@@ -136,7 +163,7 @@
       <ng-container *ngFor="let child of node.children; trackBy: trackNode">
         <ng-container *ngTemplateOutlet="nodeTpl; context: { $implicit: child }"></ng-container>
       </ng-container>
-      <div class="jv__line">
+      <div class="jv__line" [class.jv__line--target]="node.closeLine === targetLine">
         <span class="jv__ln" *ngIf="showLineNumbers">{{ node.closeLine }}</span>
         <span class="jv__indent" [style.width.rem]="node.depth * 1.1"></span>
         <span class="jv__spacer"></span>
@@ -146,19 +173,65 @@
   </div>
 </ng-template>
 
+<!-- Valor con esquema ([schema]): su control si se puede cambiar o, si no, el valor como siempre -->
+<ng-template #fieldTpl let-node let-field="field" let-plainValue="plainValue">
+  <ng-container [ngSwitch]="editable ? field.control : null">
+    <ng-container *ngSwitchCase="'boolean'">
+      <input type="checkbox" class="jv__checkbox" #checkbox [checked]="field.selectedIndex >= 0 && field.options[field.selectedIndex].value"
+        [attr.aria-label]="node.name ?? node.index" (change)="toggleBoolean(node, field, checkbox)" />
+      <ng-container *ngTemplateOutlet="plainValue"></ng-container>
+    </ng-container>
+
+    <ng-container *ngSwitchCase="'color'">
+      <input type="color" class="jv__swatch jv__swatch--picker" #picker [value]="field.hexColor" [title]="t.chooseColor"
+        [attr.aria-label]="t.chooseColor" (change)="chooseColor(node, field, picker)" />
+      <ng-container *ngTemplateOutlet="plainValue"></ng-container>
+    </ng-container>
+
+    <ng-container *ngSwitchCase="'select'">
+      <span class="jv__swatch" *ngIf="field.color" [style.background-color]="field.color"></span>
+      <select #select [ngClass]="['jv__field', 'jv__field--select', node.cssClass]" [class.jv__field--match]="matchOf(node)?.valueParts"
+        [title]="t.chooseValue" [attr.aria-label]="node.name ?? node.index" (change)="chooseOption(node, field, select)">
+        <option *ngIf="field.selectedIndex < 0" value="-1" selected disabled>{{ node.display }}</option>
+        <option *ngFor="let option of field.options; let index = index; trackBy: trackPart" [value]="index"
+          [selected]="index === field.selectedIndex">{{ option.label }}</option>
+      </select>
+    </ng-container>
+
+    <ng-container *ngSwitchCase="'number'">
+      <input type="number" #numberInput [ngClass]="['jv__field', node.cssClass]" [class.jv__field--match]="matchOf(node)?.valueParts"
+        [class.jv__field--error]="fieldErrors.has(node.pointer)" [value]="field.text" [placeholder]="field.text ? '' : node.display"
+        [style.width.ch]="fieldWidth(field)" [attr.min]="field.minimum" [attr.max]="field.maximum" [attr.step]="field.step"
+        [attr.aria-label]="node.name ?? node.index" (change)="commitText(node, field, numberInput)"
+        (keydown)="onFieldKeydown($event, node, field)" />
+    </ng-container>
+
+    <ng-container *ngSwitchCase="'text'">
+      <span [ngClass]="node.cssClass">"</span><input type="text" #textInput [ngClass]="['jv__field', node.cssClass]"
+        [class.jv__field--match]="matchOf(node)?.valueParts" [class.jv__field--error]="fieldErrors.has(node.pointer)"
+        [value]="field.text" [style.width.ch]="fieldWidth(field)" spellcheck="false" autocomplete="off"
+        [attr.aria-label]="node.name ?? node.index" (change)="commitText(node, field, textInput)"
+        (keydown)="onFieldKeydown($event, node, field)" /><span [ngClass]="node.cssClass">"</span>
+    </ng-container>
+
+    <ng-container *ngSwitchDefault>
+      <span class="jv__swatch" *ngIf="field.color" [style.background-color]="field.color"></span>
+      <ng-container *ngTemplateOutlet="plainValue"></ng-container>
+    </ng-container>
+  </ng-container>
+</ng-template>
+
 <!-- Icono de copiado correctamente -->
 <ng-template #okIcon>
   <svg viewBox="0 0 16 16" aria-hidden="true" class="jv__ok"><path d="M3 8.5 6.5 12 13 4.5" /></svg>
 </ng-template>
 
-<!-- Buscador (lectura y edición): Enter siguiente, Mayús + Enter anterior, Esc borra -->
+<!-- Buscador: Enter siguiente, Mayús + Enter anterior, Esc cierra -->
 <ng-template #searchTpl>
-  <div class="jv-search" role="search">
-    <svg class="jv-search__icon" viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" />
-    </svg>
+  <div class="jv-tools__panel" role="search">
+    <ng-container *ngTemplateOutlet="searchIcon"></ng-container>
     <input
-      class="jv-search__input"
+      class="jv-tools__input"
       type="search"
       [value]="query"
       [placeholder]="t.search"
@@ -168,12 +241,42 @@
       (input)="search($any($event.target).value)"
       (keydown)="onSearchKeydown($event)" />
     <ng-container *ngIf="query">
-      <span class="jv-search__status" [class.jv-search__status--none]="!matchCount">{{ matchStatus }}</span>
-      <button type="button" class="jv-search__nav" [title]="t.previous" [attr.aria-label]="t.previous"
+      <span class="jv-tools__status" [class.jv-tools__status--none]="!matchCount">{{ matchStatus }}</span>
+      <button type="button" class="jv-tools__nav" [title]="t.previous" [attr.aria-label]="t.previous"
         [disabled]="!matchCount" (click)="goToMatch(-1)">↑</button>
-      <button type="button" class="jv-search__nav" [title]="t.next" [attr.aria-label]="t.next"
+      <button type="button" class="jv-tools__nav" [title]="t.next" [attr.aria-label]="t.next"
         [disabled]="!matchCount" (click)="goToMatch(1)">↓</button>
     </ng-container>
+    <ng-container *ngTemplateOutlet="closeToolTpl"></ng-container>
   </div>
+</ng-template>
 
+<!-- Ir a una línea: Enter va, Esc cierra -->
+<ng-template #lineRequestTpl>
+  <div class="jv-tools__panel" role="group" [attr.aria-label]="t.goToLine">
+    <ng-container *ngTemplateOutlet="lineIcon"></ng-container>
+    <input type="number" class="jv-tools__input" #lineInput min="1" [attr.max]="lineCount" step="1" autocomplete="off"
+      [placeholder]="lineRequestLabel" [attr.aria-label]="lineRequestLabel"
+      (keydown)="onLineRequestKeydown($event, lineInput)" />
+    <button type="button" class="jv-tools__go" (click)="confirmLineRequest(lineInput)">{{ t.go }}</button>
+    <ng-container *ngTemplateOutlet="closeToolTpl"></ng-container>
+  </div>
+</ng-template>
+
+<ng-template #closeToolTpl>
+  <button type="button" class="jv-tools__nav jv-tools__close" [title]="t.close" [attr.aria-label]="t.close" (click)="closeTool()">
+    <svg class="jv-tools__icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+  </button>
+</ng-template>
+
+<ng-template #searchIcon>
+  <svg class="jv-tools__icon" viewBox="0 0 16 16" aria-hidden="true">
+    <circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" />
+  </svg>
+</ng-template>
+
+<ng-template #lineIcon>
+  <svg class="jv-tools__icon" viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M7 3.5h6.5M7 12.5h6.5M2.5 8H13M10 5.5 12.5 8 10 10.5" />
+  </svg>
 </ng-template>

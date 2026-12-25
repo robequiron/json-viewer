@@ -17,6 +17,7 @@
   // temas de PrimeNG) taparía el texto seleccionado.
   --jv-text-selection: var(--jv-color-text-selection, rgba(59, 130, 246, 0.25));
   --jv-error: var(--jv-color-error, var(--red-500, #ef4444));
+  --jv-warning: var(--jv-color-warning, var(--orange-700, #b45309));
   --jv-border: var(--jv-color-border, var(--surface-border, #dee2e6));
   --jv-badge-bg: var(--jv-color-badge, var(--surface-ground, #f8f9fa));
   --jv-key: var(--jv-color-key, var(--purple-600, #7c3aed));
@@ -43,6 +44,8 @@
   line-height: 1.55;
   white-space: nowrap;
   min-width: max-content;
+  // Recibe el foco al pulsar en el JSON, para los atajos; no es un control
+  outline: none;
 
   // Bloque seleccionado: solo el fondo (sin barra a la izquierda)
   &__block--selected {
@@ -105,7 +108,25 @@
       box-shadow: inset 3px 0 0 var(--jv-match-current);
     }
 
-    &:hover .jv__actions {
+    // El margen las deja a la vista bajo la barra de arriba
+    &--current,
+    &--target {
+      scroll-margin-block: 3.5rem;
+    }
+
+    // Línea a la que se ha ido por su número
+    &--target {
+      background: var(--jv-selected);
+
+      .jv__ln {
+        color: var(--jv-primary);
+        font-weight: 700;
+        opacity: 1;
+      }
+    }
+
+    &:hover .jv__actions,
+    &:focus-within .jv__actions {
       visibility: visible;
     }
   }
@@ -276,6 +297,107 @@
     font-style: italic;
   }
 
+  // Controles de [schema]: se integran en la línea y el borde aparece al usarlos
+  &__field {
+    box-sizing: content-box;
+    height: 1.3em;
+    margin-left: 0.15rem;
+    padding: 0 0.15rem;
+    border: 1px solid transparent;
+    border-bottom-color: var(--jv-border);
+    border-radius: 3px;
+    background: transparent;
+    font: inherit;
+    line-height: 1.3;
+
+    &:hover {
+      border-color: var(--jv-border);
+    }
+
+    &:focus {
+      border-color: var(--jv-primary);
+      outline: none;
+      background: var(--jv-gutter-bg);
+    }
+
+    &::placeholder {
+      color: var(--jv-muted);
+      font-style: italic;
+    }
+
+    &--select {
+      cursor: pointer;
+    }
+
+    // La lista desplegada usa el fondo del visor, también con colores oscuros
+    option {
+      background: var(--jv-gutter-bg);
+      color: inherit;
+    }
+
+    &--match {
+      background: var(--jv-match);
+    }
+
+    &--error,
+    &--error:hover,
+    &--error:focus {
+      border-color: var(--jv-error);
+    }
+  }
+
+  &__field-error {
+    margin-left: 0.6rem;
+    color: var(--jv-error);
+    font-size: 0.72rem;
+  }
+
+  &__checkbox {
+    width: 0.9rem;
+    height: 0.9rem;
+    margin: 0 0.4rem;
+    accent-color: var(--jv-primary);
+    cursor: pointer;
+  }
+
+  // Muestra de color; con --picker, al pulsarla se abre el selector
+  &__swatch {
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    width: 0.95rem;
+    height: 0.95rem;
+    margin: 0 0.4rem;
+    padding: 0;
+    border: 1px solid var(--jv-muted);
+    border-radius: 3px;
+
+    &--picker {
+      appearance: none;
+      background: none;
+      cursor: pointer;
+
+      &::-webkit-color-swatch-wrapper {
+        padding: 0;
+      }
+
+      // Por separado: un navegador descarta la regla entera si no conoce uno de sus selectores
+      &::-webkit-color-swatch {
+        border: 0;
+        border-radius: 2px;
+      }
+
+      &::-moz-color-swatch {
+        border: 0;
+        border-radius: 2px;
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--jv-primary);
+        outline-offset: 1px;
+      }
+    }
+  }
+
   // Resumen de un bloque plegado: "{ 3 propiedades }"
   &__summary {
     @include reset-button;
@@ -343,10 +465,15 @@
     text-align: right;
     user-select: none;
 
-    &--error {
+    &--error,
+    &--warning {
       color: var(--jv-error);
       font-weight: 700;
       opacity: 1;
+    }
+
+    &--warning {
+      color: var(--jv-warning);
     }
   }
 
@@ -376,11 +503,23 @@
     .jv__mark {
       padding: 0;
       border-radius: 0;
+      scroll-margin-block: 3.5rem;
     }
 
     .jv__null {
       font-style: normal;
     }
+  }
+
+  // Línea a la que se ha ido por su número: 0.5rem del relleno y 1.55 × 0.8rem por línea
+  &__target {
+    position: absolute;
+    top: calc(0.5rem + (var(--jv-target-line) - 1) * 1.24rem);
+    left: 0;
+    right: 0;
+    height: 1.24rem;
+    scroll-margin-block: 3.5rem;
+    background: var(--jv-text-selection);
   }
 
   &__area {
@@ -435,6 +574,10 @@
     &--error {
       color: var(--jv-error);
     }
+
+    &--warning {
+      color: var(--jv-warning);
+    }
   }
 
   &__hint {
@@ -474,34 +617,66 @@
   }
 }
 
-// Buscador, fijo arriba al hacer scroll
-.jv-search {
+// Barra de buscar e ir a una línea, fija arriba al hacer scroll. Mide lo mismo con los botones que con una
+// casilla abierta, para que el JSON no se mueva.
+.jv-tools {
   position: sticky;
   top: 0;
   left: 0;
   z-index: 2;
   display: flex;
-  align-items: center;
+  justify-content: flex-end;
   gap: 0.35rem;
-  margin: 0 0.5rem 0.35rem;
-  padding: 0.25rem 0.4rem;
-  border: 1px solid var(--jv-border);
-  border-radius: 6px;
+  height: 2rem;
+  padding: 0 0.5rem 0.35rem;
   background: var(--jv-gutter-bg);
   font-size: 0.8rem;
 
-  &:focus-within {
-    border-color: var(--jv-primary);
+  &__open {
+    @include reset-button;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.1rem;
+    border: 1px solid var(--jv-border);
+    border-radius: 6px;
+
+    &:hover,
+    &:focus-visible {
+      border-color: var(--jv-primary);
+
+      .jv-tools__icon {
+        color: var(--jv-primary);
+      }
+    }
+  }
+
+  &__panel {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0 0.4rem;
+    border: 1px solid var(--jv-border);
+    border-radius: 6px;
+
+    &:focus-within {
+      border-color: var(--jv-primary);
+    }
   }
 
   &__icon {
     flex: 0 0 auto;
-    width: 0.85rem;
-    height: 0.85rem;
+    display: block;
+    width: 0.9rem;
+    height: 0.9rem;
+    color: var(--jv-muted);
     fill: none;
-    stroke: var(--jv-muted);
+    stroke: currentColor;
     stroke-width: 1.5;
     stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   &__input {
@@ -512,10 +687,17 @@
     background: transparent;
     color: inherit;
     font: inherit;
+    appearance: textfield;
 
     &::placeholder {
       color: var(--jv-muted);
       opacity: 0.7;
+    }
+
+    // Sin la cruz de borrar ni las flechas del navegador: la barra tiene su botón de cerrar
+    &::-webkit-search-cancel-button,
+    &::-webkit-inner-spin-button {
+      display: none;
     }
   }
 
@@ -532,13 +714,17 @@
 
   &__nav {
     @include reset-button;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
     width: 1.4rem;
     height: 1.4rem;
     border-radius: 4px;
     color: var(--jv-muted);
-    cursor: pointer;
 
-    &:hover:not(:disabled) {
+    &:hover:not(:disabled),
+    &:focus-visible {
       background: var(--jv-badge-bg);
       color: var(--jv-primary);
     }
@@ -547,5 +733,14 @@
       opacity: 0.4;
       cursor: default;
     }
+  }
+
+  &__go {
+    @include reset-button;
+    height: 1.3rem;
+    padding: 0 0.7rem;
+    border-radius: 4px;
+    background: var(--jv-primary);
+    color: #fff;
   }
 }

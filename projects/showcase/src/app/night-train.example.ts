@@ -6,6 +6,7 @@ import { Coach } from './models/train.model';
  */
 export const NIGHT_TRAIN = {
   tren: 'Nocturno 847',
+  color: '#2f5fc4',
   salida: { estacion: 'Lisboa Oriente', hora: '21:34', via: 3 },
   llegada: { estacion: 'Madrid Chamartín', hora: '08:40', via: null },
   circula: true,

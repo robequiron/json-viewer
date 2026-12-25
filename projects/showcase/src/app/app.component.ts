@@ -3,6 +3,7 @@ import { JsonViewerComponent, JvLineAction, JvLineActionEvent, JvRegion, valueAt
 import { ViewerEvent } from './models/viewer-event.model';
 import { ViewerOptions, ViewerToggle, ViewerToggleField } from './models/viewer-options.model';
 import { NIGHT_TRAIN, overbookedPointers, restaurantPointer } from './night-train.example';
+import { NIGHT_TRAIN_SCHEMA } from './night-train.schema';
 import { templateCode } from './template-code';
 
 /** Eventos que se conservan en la lista. */
@@ -20,9 +21,11 @@ export class AppComponent {
 
   readonly installCommand = 'npm install @robequiron/json-viewer';
   readonly toggles: ViewerToggleField[] = [
-    { name: 'searchable', label: 'Buscador', hint: 'Prueba con «wifi» y pulsa Enter.' },
+    { name: 'searchable', label: 'Buscador', hint: 'Con la lupa: prueba con «wifi» y pulsa Enter.' },
+    { name: 'lineNavigation', label: 'Ir a línea', hint: 'Pulsa en el JSON y después Ctrl/⌘ + G.' },
     { name: 'copyable', label: 'Copiar', hint: 'Pasa el ratón por una línea.' },
     { name: 'editable', label: 'Edición', hint: 'Activa el botón «Editar JSON».' },
+    { name: 'schema', label: 'Esquema', hint: 'Con la edición, cambia cada valor desde su línea.' },
     { name: 'errors', label: 'Errores', hint: 'El coche 2 tiene más reservas que plazas.' },
     { name: 'regions', label: 'Tramos', hint: 'El coche restaurante viene de otro fichero.' },
     { name: 'actions', label: 'Acciones propias', hint: 'Cambia el wifi de un coche desde su línea.' },
@@ -33,13 +36,16 @@ export class AppComponent {
   readonly wifiActions: JvLineAction[] = [
     { name: 'toggleBoolean', text: 'Cambiar', title: 'Cambiar entre true y false', keys: ['wifi'] },
   ];
+  readonly trainSchema = NIGHT_TRAIN_SCHEMA;
   readonly noActions: JvLineAction[] = [];
 
   options: ViewerOptions = {
     searchable: true,
+    lineNavigation: true,
     showLineNumbers: true,
     copyable: true,
     editable: true,
+    schema: true,
     errors: true,
     regions: true,
     actions: true,

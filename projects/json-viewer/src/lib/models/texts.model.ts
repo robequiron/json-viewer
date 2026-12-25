@@ -5,13 +5,44 @@ export interface JvPlural {
 }
 
 /**
+ * Explicación de cada error del esquema ([schema]), con los huecos {types}, {values}, {value}, {key},
+ * {limit} y {pattern}. Son opcionales: los que falten en una traducción propia salen en español.
+ */
+export interface JvSchemaErrorTexts {
+  schemaFalse?: string;
+  schemaType?: string;
+  schemaEnum?: string;
+  schemaConst?: string;
+  schemaRequired?: string;
+  schemaAdditional?: string;
+  schemaPropertyName?: string;
+  schemaMinimum?: string;
+  schemaMaximum?: string;
+  schemaExclusiveMinimum?: string;
+  schemaExclusiveMaximum?: string;
+  schemaMultipleOf?: string;
+  schemaMinLength?: string;
+  schemaMaxLength?: string;
+  schemaPattern?: string;
+  schemaMinItems?: string;
+  schemaMaxItems?: string;
+  schemaUniqueItems?: string;
+  schemaContains?: string;
+  schemaMinProperties?: string;
+  schemaMaxProperties?: string;
+  schemaNot?: string;
+  schemaAnyOf?: string;
+  schemaOneOf?: string;
+}
+
+/**
  * Textos del visor JSON. Es la forma de los ficheros i18n/<idioma>.json:
  * para traducir el visor basta con copiar es.json, traducir sus valores y
  * pasar el objeto con el input [texts] o el token JV_TEXTS.
  * Los huecos van entre llaves: {count}, {line}, {column}, {key}, {path}, {more},
  * {location}, {detail}.
  */
-export interface JvTexts {
+export interface JvTexts extends JvSchemaErrorTexts {
   /** Visor sin datos. */
   empty: string;
   /** Ayuda al pasar el ratón por una clave. */
@@ -39,16 +70,34 @@ export interface JvTexts {
   /** Se pone en {more} de duplicateKey: " (y {count} más)". */
   andMore: string;
   // ---- Buscador ----
-  /** Texto gris del buscador. */
+  /** Botón de buscar y texto gris del buscador. */
   search: string;
   /** Posición en los resultados: "{current} de {count}". */
   matchCount: string;
   noMatches: string;
   previous: string;
   next: string;
+  // ---- Ir a una línea (opcionales: si faltan en una traducción propia, salen en español) ----
+  /** Botón que pide el número de línea. */
+  goToLine?: string;
+  /** Texto gris de la casilla: "Línea, del 1 al {count}". */
+  lineRange?: string;
+  /** Botón que va a la línea escrita. */
+  go?: string;
+  /** Botón que cierra el buscador o la casilla de la línea. */
+  close?: string;
   // ---- Copiar ----
   copyValue: string;
   copyPath: string;
   /** Aviso breve tras copiar. */
   copied: string;
+  // ---- Esquema (opcionales: si faltan en una traducción propia, salen en español) ----
+  /** Ayuda de los controles que cambian un valor desde su línea. */
+  chooseValue?: string;
+  chooseColor?: string;
+  /** Botones de añadir y quitar elementos de un array. */
+  addItem?: string;
+  removeItem?: string;
+  /** "No cumple el esquema {location}: {detail}{more}" */
+  invalidSchema?: string;
 }

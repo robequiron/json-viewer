@@ -1,5 +1,5 @@
 import { JV_TEXTS_ES, jvFormat } from './json-viewer.i18n';
-import { DuplicateKey, DuplicateKeyLevel, JvTextError } from './models/json-check.model';
+import { DuplicateKey, DuplicateKeyLevel, JvTextError, JvTextLevel, JvTextLocation } from './models/json-check.model';
 import { JvNode } from './models/node.model';
 import { JvHighlightSegment, JvTextPart } from './models/search.model';
 import { JvTexts } from './models/texts.model';
@@ -385,4 +385,86 @@ export function highlightJson(text: string, query: string, currentMatch: number)
   // Un salto final necesita un carácter detrás para ocupar su línea, igual que en el textarea
   segments.push({ text: '\n ', cssClass: '', match: false, current: false });
   return { segments, matchCount: ranges.length };
+}
+
+// ---- Cambios desde la línea y esquema ----
+
+/** Si dos valores JSON son iguales, sin contar el orden de las propiedades. */
+export function jsonEquals(first: unknown, second: unknown): boolean {
+  if (first === second) return true;
+  if (first === null || second === null || typeof first !== 'object' || typeof second !== 'object') return false;
+  if (Array.isArray(first) !== Array.isArray(second)) return false;
+  const firstObject = first as Record<string, unknown>;
+  const secondObject = second as Record<string, unknown>;
+  const keys = Object.keys(firstObject);
+  return (
+    keys.length === Object.keys(secondObject).length &&
+    keys.every(
+      (key) =>
+        Object.prototype.hasOwnProperty.call(secondObject, key) && jsonEquals(firstObject[key], secondObject[key])
+    )
+  );
+}
+
+/**
+ * Copia del JSON con lo que hay en un puntero cambiado por `change`. Solo se copian los bloques del
+ * camino; el JSON original no se modifica.
+ */
+export function changeAtPointer(value: unknown, pointer: string, change: (current: unknown) => unknown): unknown {
+  const changeFrom = (current: unknown, segments: string[]): unknown => {
+    if (!segments.length) return change(current);
+    const [segment, ...rest] = segments;
+    if (Array.isArray(current)) {
+      return current.map((item, index) => (String(index) === segment ? changeFrom(item, rest) : item));
+    }
+    const container = current as Record<string, unknown>;
+    return { ...container, [segment]: changeFrom(container[segment], rest) };
+  };
+  return changeFrom(value, pointerSegments(pointer));
+}
+
+/** Color CSS como #rrggbb y su opacidad en hexadecimal ("" si es opaco), o null si no es un color. */
+export function parseCssColor(text: string): { hex: string; alpha: string } | null {
+  if (!CSS.supports('color', text)) return null;
+  const context = document.createElement('canvas').getContext('2d');
+  if (!context) return null;
+  // El navegador devuelve cualquier color como "#rrggbb" o, si no es opaco, "rgba(r, g, b, a)"
+  context.fillStyle = text;
+  const normalized = String(context.fillStyle);
+  if (/^#[0-9a-f]{6}$/.test(normalized)) return { hex: normalized, alpha: '' };
+  const channels = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(normalized);
+  if (!channels) return null;
+  const toHex = (channel: number): string => Math.round(channel).toString(16).padStart(2, '0');
+  const [red, green, blue, alpha] = channels.slice(1).map(Number);
+  return { hex: `#${toHex(red)}${toHex(green)}${toHex(blue)}`, alpha: toHex(alpha * 255) };
+}
+
+/** Línea y columna en las que empieza cada valor de un texto JSON válido (cada propiedad, en su clave). */
+export function pointerLocations(text: string): Map<string, JvTextLocation> {
+  const locations = new Map<string, JvTextLocation>();
+  const levels: JvTextLevel[] = [];
+  let line = 1;
+  let lineStart = 0;
+  for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\],:\n]|[^\s{}[\],:"]+/g)) {
+    const [content] = token;
+    const offset = token.index ?? 0;
+    const level = levels[levels.length - 1];
+    if (content === '\n') {
+      line++;
+      lineStart = offset + 1;
+    } else if (content === '}' || content === ']') {
+      levels.pop();
+    } else if (content === ',') {
+      level.key = level.isObject ? null : Number(level.key) + 1;
+    } else if (content !== ':') {
+      const isKey = level?.isObject && level.key === null;
+      if (isKey) level.key = JSON.parse(content) as string;
+      const pointer = level ? `${level.pointer}/${escapeSegment(level.key ?? '')}` : JV_ROOT_KEY;
+      if (!locations.has(pointer)) locations.set(pointer, { line, column: offset - lineStart + 1 });
+      if (!isKey && (content === '{' || content === '[')) {
+        levels.push({ pointer, isObject: content === '{', key: content === '{' ? null : 0 });
+      }
+    }
+  }
+  return locations;
 }

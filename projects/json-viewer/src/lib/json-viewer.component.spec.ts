@@ -6,6 +6,7 @@ import { JsonViewerModule } from './json-viewer.module';
 import { JvCopyEvent } from './models/copy.model';
 import { JvLineAction, JvLineActionEvent } from './models/line-action.model';
 import { JvRegion } from './models/region.model';
+import { JvSchema } from './models/schema.model';
 import { JvTexts } from './models/texts.model';
 
 const SAMPLE = {
@@ -155,6 +156,115 @@ describe('JsonViewerComponent', () => {
     });
   });
 
+  describe('ir a una línea', () => {
+    // 1 {  2 config {  3 columns [  4 {  5 name uno  6 }  7 {  8 name dos  9 }  10 ]  11 visible  12 }  13 title  14 }
+    function press(target: Element, init: KeyboardEventInit): KeyboardEvent {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(event);
+      fixture.detectChanges();
+      return event;
+    }
+
+    function lineInput(): HTMLInputElement | null {
+      return host.querySelector('.jv-tools__input');
+    }
+
+    function targetText(): (string | undefined)[] {
+      return Array.from(host.querySelectorAll('.jv__line--target')).map((line) =>
+        line.querySelector('.jv__ln')?.textContent?.trim()
+      );
+    }
+
+    it('Ctrl + G y ⌘ + G piden el número, y Enter abre los bloques plegados y resalta la línea', () => {
+      createViewer({ value: SAMPLE, defaultDepth: 0 });
+      const json = host.querySelector<HTMLElement>('.jv')!;
+      expect(press(json, { key: 'g', ctrlKey: true }).defaultPrevented).toBeTrue();
+      expect(lineInput()!.placeholder).toBe('Línea, del 1 al 14');
+      expect(document.activeElement).toBe(lineInput());
+      lineInput()!.value = '8';
+      press(lineInput()!, { key: 'Enter' });
+      expect(lineInput()).toBeNull();
+      expect(targetText()).toEqual(['8']);
+      expect(blockAt('#/config/columns/1/name')!.querySelector('.jv__line--target')).not.toBeNull();
+      expect(blockAt('#/config/columns/0/name')).toBeNull();
+      expect(document.activeElement).toBe(json);
+
+      expect(press(json, { key: 'g', metaKey: true }).defaultPrevented).toBeTrue();
+      press(lineInput()!, { key: 'Escape' });
+      expect(lineInput()).toBeNull();
+      expect(targetText()).toEqual(['8']);
+    });
+
+    it('va a una línea de cierre, y fuera del JSON a la primera o a la última', () => {
+      createViewer({ value: SAMPLE, defaultDepth: 0 });
+      const targetOf = (line: number): (string | undefined)[] => {
+        viewer.goToLine(line);
+        fixture.detectChanges();
+        return targetText();
+      };
+      expect(targetOf(10)).toEqual(['10']);
+      expect(targetOf(99)).toEqual(['14']);
+      expect(targetOf(-3)).toEqual(['1']);
+      setInputs({ value: { other: 1 } });
+      expect(targetText()).toEqual([]);
+    });
+
+    it('en edición pone el cursor al principio de la línea', () => {
+      createViewer({ value: SAMPLE, editable: true });
+      viewer.edit();
+      fixture.detectChanges();
+      const area = host.querySelector<HTMLTextAreaElement>('.jv-edit__area')!;
+      press(area, { key: 'g', ctrlKey: true });
+      lineInput()!.value = '11';
+      click('.jv-tools__go');
+      expect(viewer.draft.slice(area.selectionStart).startsWith('    "visible"')).toBeTrue();
+      expect(document.activeElement).toBe(area);
+      expect(host.querySelector('.jv-edit__target')).not.toBeNull();
+      viewer.onDraftInput('{}');
+      fixture.detectChanges();
+      expect(host.querySelector('.jv-edit__target')).toBeNull();
+    });
+
+    it('buscar e ir a la línea son dos botones: al abrir uno desaparece el otro, y al cerrar vuelven', () => {
+      createViewer({ value: SAMPLE, defaultDepth: 0 });
+      const buttons = (): number => host.querySelectorAll('.jv-tools__open').length;
+      expect(buttons()).toBe(2);
+      click('.jv-tools__open--search');
+      expect(buttons()).toBe(0);
+      const searchInput = host.querySelector<HTMLInputElement>('.jv-tools__input')!;
+      expect(searchInput.type).toBe('search');
+      expect(document.activeElement).toBe(searchInput);
+      searchInput.value = 'uno';
+      searchInput.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(viewer.matchStatus).toBe('1 de 1');
+
+      press(searchInput, { key: 'g', ctrlKey: true });
+      expect(host.querySelectorAll('.jv-tools__input').length).toBe(1);
+      expect(lineInput()!.type).toBe('number');
+      expect(viewer.query).toBe('');
+      click('.jv-tools__close');
+      expect(buttons()).toBe(2);
+
+      viewer.search('uno');
+      fixture.detectChanges();
+      press(host.querySelector('.jv-tools__input')!, { key: 'Escape' });
+      expect(buttons()).toBe(2);
+      expect(viewer.matches).toEqual([]);
+    });
+
+    it('desactivado, sin datos o fuera del visor, el atajo es el del navegador', () => {
+      createViewer({ value: SAMPLE, lineNavigation: false });
+      expect(host.querySelector('.jv-tools__open--line')).toBeNull();
+      expect(press(host.querySelector('.jv')!, { key: 'g', ctrlKey: true }).defaultPrevented).toBeFalse();
+      setInputs({ lineNavigation: true });
+      expect(press(document.body, { key: 'g', ctrlKey: true }).defaultPrevented).toBeFalse();
+      setInputs({ value: undefined });
+      expect(press(host, { key: 'g', ctrlKey: true }).defaultPrevented).toBeFalse();
+      expect(lineInput()).toBeNull();
+    });
+  });
+
   describe('copiar', () => {
     /** Copia con los botones de una línea y devuelve lo que se ha emitido. */
     async function copyBoth(pointer: string): Promise<JvCopyEvent[]> {
@@ -300,6 +410,174 @@ describe('JsonViewerComponent', () => {
       viewer.valueEdit.subscribe((value) => edited.push(value));
       press({ key: 'Enter', ctrlKey: true });
       expect(edited).toEqual([SAMPLE]);
+    });
+  });
+
+  describe('esquema', () => {
+    const CONFIG = { theme: 'dark', color: '#d5d4ce', visible: true, columns: 3, title: 'Hola', tags: ['a'], size: null };
+    const SCHEMA: JvSchema = {
+      properties: {
+        theme: { enum: ['light', 'dark'] },
+        color: { type: 'string', format: 'color' },
+        visible: { type: 'boolean' },
+        columns: { type: 'integer', minimum: 1, maximum: 12 },
+        title: { type: 'string', minLength: 2 },
+        tags: { type: 'array', maxItems: 2, items: { type: 'string', default: 'b' } },
+        size: { oneOf: [{ const: 's', title: 'Pequeño' }, { const: 'l', title: 'Grande' }, { type: 'null' }] },
+      },
+    };
+    let edited: unknown[];
+
+    /** Visor editable cuyo JSON se actualiza con cada cambio, como en una aplicación. */
+    function createEditable(value: unknown = CONFIG, schema: JvSchema = SCHEMA): void {
+      edited = [];
+      createViewer({ value, schema, editable: true });
+      viewer.valueEdit.subscribe((newValue) => {
+        edited.push(newValue);
+        setInputs({ value: newValue });
+      });
+    }
+
+    function controlAt<Control extends HTMLElement>(pointer: string, selector = 'input'): Control {
+      return blockAt(pointer)!.querySelector<Control>(selector)!;
+    }
+
+    function change(control: HTMLInputElement | HTMLSelectElement, value: string): void {
+      control.value = value;
+      control.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+    }
+
+    it('elige un valor de una lista, con el nombre que le da el esquema', () => {
+      createEditable();
+      const theme = controlAt<HTMLSelectElement>('#/theme', 'select');
+      expect(theme.selectedOptions[0].textContent).toBe('"dark"');
+      change(theme, '0');
+      expect(edited).toEqual([{ ...CONFIG, theme: 'light' }]);
+      expect(theme.selectedOptions[0].textContent).toBe('"light"');
+      expect(CONFIG.theme).toBe('dark');
+
+      const size = controlAt<HTMLSelectElement>('#/size', 'select');
+      expect(Array.from(size.options).map((option) => option.textContent)).toEqual(['"s" · Pequeño', '"l" · Grande', 'null']);
+      change(size, '1');
+      expect(edited[1]).toEqual({ ...CONFIG, theme: 'light', size: 'l' });
+    });
+
+    it('un valor fuera de la lista se marca y se enseña hasta que se elige otro', () => {
+      createEditable({ theme: 'blue' });
+      const line = blockAt('#/theme')!.querySelector('.jv__line')!;
+      expect(line.classList).toContain('jv__line--error');
+      expect(line.getAttribute('title')).toBe('Tiene que ser uno de estos valores: "light", "dark"');
+      expect(controlAt<HTMLSelectElement>('#/theme', 'select').selectedOptions[0].textContent).toBe('"blue"');
+      change(controlAt<HTMLSelectElement>('#/theme', 'select'), '1');
+      expect(host.querySelector('.jv__line--error')).toBeNull();
+    });
+
+    it('cambia un booleano con su casilla', () => {
+      createEditable();
+      const checkbox = controlAt<HTMLInputElement>('#/visible');
+      expect(checkbox.checked).toBeTrue();
+      checkbox.click();
+      fixture.detectChanges();
+      expect(edited).toEqual([{ ...CONFIG, visible: false }]);
+      expect(checkbox.checked).toBeFalse();
+    });
+
+    it('cambia un color y conserva su opacidad', () => {
+      createEditable();
+      expect(controlAt<HTMLInputElement>('#/color').value).toBe('#d5d4ce');
+      change(controlAt('#/color'), '#112233');
+      expect(edited).toEqual([{ ...CONFIG, color: '#112233' }]);
+      setInputs({ value: { color: '#ff000080' } });
+      change(controlAt('#/color'), '#112233');
+      expect(edited[1]).toEqual({ color: '#11223380' });
+    });
+
+    it('guarda un número solo si cumple el esquema', () => {
+      createEditable();
+      const columns = controlAt<HTMLInputElement>('#/columns');
+      change(columns, '13');
+      expect(edited).toEqual([]);
+      expect(blockAt('#/columns')!.querySelector('.jv__field-error')?.textContent).toBe('Tiene que ser 12 o menos');
+      change(columns, '');
+      expect(edited).toEqual([]);
+      change(columns, '5');
+      expect(edited).toEqual([{ ...CONFIG, columns: 5 }]);
+      expect(columns.value).toBe('5');
+      expect(host.querySelector('.jv__field-error')).toBeNull();
+    });
+
+    it('en un texto, Enter guarda y Esc deshace', () => {
+      createEditable();
+      const title = controlAt<HTMLInputElement>('#/title');
+      const press = (key: string): void => {
+        title.dispatchEvent(new KeyboardEvent('keydown', { key }));
+        fixture.detectChanges();
+      };
+      title.value = 'X';
+      press('Enter');
+      expect(host.querySelector('.jv__field-error')?.textContent).toBe('Longitud mínima: 2');
+      press('Escape');
+      expect(title.value).toBe('Hola');
+      expect(host.querySelector('.jv__field-error')).toBeNull();
+      title.value = 'Adiós';
+      press('Enter');
+      expect(edited).toEqual([{ ...CONFIG, title: 'Adiós' }]);
+    });
+
+    it('añade y quita elementos de un array dentro de sus límites', () => {
+      createEditable();
+      click('.jv__add', blockAt('#/tags'));
+      expect(edited[0]).toEqual({ ...CONFIG, tags: ['a', 'b'] });
+      expect(blockAt('#/tags')!.querySelector('.jv__add')).toBeNull();
+      click('.jv__remove', blockAt('#/tags/0'));
+      expect(edited[1]).toEqual({ ...CONFIG, tags: ['b'] });
+    });
+
+    it('si la aplicación no acepta el cambio, se sigue viendo el valor actual', () => {
+      createViewer({ value: CONFIG, schema: SCHEMA, editable: true });
+      change(controlAt<HTMLSelectElement>('#/theme', 'select'), '0');
+      change(controlAt('#/columns'), '5');
+      controlAt<HTMLInputElement>('#/visible').click();
+      expect(controlAt<HTMLSelectElement>('#/theme', 'select').value).toBe('1');
+      expect(controlAt<HTMLInputElement>('#/columns').value).toBe('3');
+      expect(controlAt<HTMLInputElement>('#/visible').checked).toBeTrue();
+    });
+
+    it('sin edición no hay controles, pero sí la muestra de color y los errores', () => {
+      createViewer({ value: { ...CONFIG, columns: 99 }, schema: SCHEMA });
+      expect(host.querySelector('.jv input, .jv select, .jv__add')).toBeNull();
+      expect(blockAt('#/color')!.querySelector<HTMLElement>('.jv__swatch')!.style.backgroundColor).toBe('rgb(213, 212, 206)');
+      expect(blockAt('#/columns')!.querySelector('.jv__line--error')).not.toBeNull();
+      setInputs({ lang: 'en' });
+      expect(blockAt('#/columns')!.querySelector('.jv__line')!.getAttribute('title')).toBe('Must be 12 or less');
+      setInputs({ schema: null });
+      expect(host.querySelector('.jv__line--error, .jv__swatch')).toBeNull();
+    });
+
+    it('el modo edición avisa de lo que no cumple el esquema, pero lo aplica', () => {
+      createEditable();
+      viewer.edit();
+      expect(viewer.draftWarning).toBeNull();
+      viewer.onDraftInput('{\n  "visible": true,\n  "columns": 0.5\n}');
+      fixture.detectChanges();
+      expect(viewer.draftError).toBeNull();
+      expect(host.querySelector('.jv-edit__status--warning')?.textContent?.trim()).toBe(
+        'No cumple el esquema (línea 3, columna 3): columns: Tiene que ser de tipo integer (y 1 más)'
+      );
+      expect(host.querySelector('.jv-edit__ln--warning')?.textContent).toBe('3');
+      click('.jv-edit__btn--primary');
+      expect(edited).toEqual([{ visible: true, columns: 0.5 }]);
+      expect(blockAt('#/columns')!.querySelector('.jv__line--error')).not.toBeNull();
+    });
+
+    it('al empezar a editar ya avisa, y un error de sintaxis va antes que el aviso', () => {
+      createEditable({ columns: 99 });
+      viewer.edit();
+      expect(viewer.draftWarning).toContain('Tiene que ser 12 o menos');
+      viewer.onDraftInput('{"columns": 99');
+      expect(viewer.draftWarning).toBeNull();
+      expect(viewer.applyEdit()).toBeFalse();
     });
   });
 });

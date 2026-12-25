@@ -1,8 +1,10 @@
 import {
   AfterViewChecked,
+  ChangeDetectorRef,
   Component,
   ElementRef,
   EventEmitter,
+  HostListener,
   Inject,
   Input,
   OnChanges,
@@ -16,13 +18,23 @@ import { JvRegion } from "./models/region.model";
 import { JvTextError } from "./models/json-check.model";
 import { JvNode } from "./models/node.model";
 import { JvHighlightSegment, JvMatch } from "./models/search.model";
+import { JvSchemaIssue } from "./models/schema-evaluation.model";
+import { JvSchemaField } from "./models/schema-field.model";
+import { JvSchema } from "./models/schema.model";
 import { JvTexts } from "./models/texts.model";
+import { JvTool } from "./models/tool.model";
+import { JsonSchemaEvaluator } from "./json-schema.evaluator";
+import { buildSchemaFields, newArrayItem } from "./json-schema.fields";
 import {
   buildNode,
+  changeAtPointer,
   duplicateKeysIssue,
   JV_ROOT_KEY,
   highlightJson,
+  jsonEquals,
   jsonSyntaxIssue,
+  parseCssColor,
+  pointerLocations,
   readablePath,
   splitMatches,
   valueAtPointer,
@@ -40,6 +52,11 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   @Input() value: unknown;
   /** Clave del nodo seleccionado en el árbol: se despliega su camino y se resalta. */
   @Input() selectedKey: string | null = null;
+  /**
+   * Esquema JSON Schema 2020-12 del JSON. Marca los valores que no lo cumplen y, con [editable], permite
+   * cambiar cada valor desde su línea con el control que le corresponde.
+   */
+  @Input() schema?: JvSchema | null;
   /** Punteros (formato "#/...") con errores de validación. */
   @Input() errorPointers: Set<string> = new Set();
   /** Niveles desplegados por defecto (0 = solo la raíz). */
@@ -60,8 +77,10 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   @Input() emptyText?: string;
   /** Texto de ayuda al pasar el ratón por una clave (por defecto, el del idioma). */
   @Input() keyTitle?: string;
-  /** Muestra el buscador encima del JSON. */
+  /** Permite buscar en el JSON, con el botón de arriba a la derecha. */
   @Input() searchable = true;
+  /** Permite ir a una línea por su número: Ctrl/⌘ + G con el foco en el visor, o el botón de arriba a la derecha. */
+  @Input() lineNavigation = true;
   /** Muestra en cada línea, al pasar el ratón, los botones de copiar (los dos a la vez). */
   @Input() copyable = true;
   /** Botón "Copiar valor" (solo si copyable está activo). */
@@ -73,20 +92,23 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
    * Como máximo JV_MAX_LINE_ACTIONS (4); al pulsar una se emite `lineAction`.
    */
   @Input() actions: JvLineAction[] = [];
-  // ---- Edición (opcional) ----
-  /** Permite pasar a modo edición (por defecto el visor es de solo lectura). */
   /**
    * Tramos que se señalan con fondo gris y una etiqueta en su primera línea (p. ej. lo que viene de otro
    * fichero). Al pulsar la etiqueta se emite `regionSelect`. Se pueden anidar: el fondo se oscurece.
    */
   @Input() regions: JvRegion[] = [];
+  // ---- Edición (opcional) ----
+  /**
+   * Permite pasar a modo edición y, con [schema], cambiar los valores desde su línea (por defecto el visor
+   * es de solo lectura).
+   */
   @Input() editable = false;
   /** Texto del botón Aplicar (por defecto, el del idioma). */
   @Input() applyText?: string;
   /** Texto del botón Cancelar (por defecto, el del idioma). */
   @Input() cancelText?: string;
 
-  /** JSON editado y válido, al pulsar Aplicar. Quien lo use decide qué hacer con él. */
+  /** JSON editado y válido, al pulsar Aplicar o al cambiar un valor desde su línea. Quien lo use decide qué hacer con él. */
   @Output() readonly valueEdit = new EventEmitter<unknown>();
   /** Se emite al entrar (true) o salir (false) del modo edición. */
   @Output() readonly editingChange = new EventEmitter<boolean>();
@@ -123,6 +145,13 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   draftSegments: JvHighlightSegment[] = [];
   /** Coincidencias de la búsqueda en el texto en edición. */
   editMatchCount = 0;
+  /** Herramienta abierta en la barra de arriba; null si se ven sus botones. */
+  openTool: JvTool | null = null;
+  /** Línea a la que se ha ido, para resaltarla, o null. */
+  targetLine: number | null = null;
+
+  /** Lo escrito en la línea de un valor que no cumple el esquema: el mensaje, por puntero. */
+  readonly fieldErrors = new Map<string, string>();
 
   /** Bloques que el usuario ha abierto o cerrado a mano. */
   private readonly overrides = new Map<string, boolean>();
@@ -130,6 +159,16 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   private readonly matchByPointer = new Map<string, JvMatch>();
   /** Bloques que se abren para enseñar los resultados (sin tocar lo que plegó el usuario). */
   private readonly revealed = new Set<string>();
+  /** Comprueba el JSON con [schema]; null si no hay esquema. */
+  private schemaEvaluator: JsonSchemaEvaluator | null = null;
+  /** Lo que dice el esquema de cada valor, por puntero. */
+  private schemaFields = new Map<string, JvSchemaField>();
+  /** Errores del esquema en el JSON mostrado. */
+  private schemaIssues: JvSchemaIssue[] = [];
+  /** Los mismos errores ya traducidos, por puntero. */
+  private schemaErrors = new Map<string, string>();
+  /** Lo que no cumple el esquema en el texto en edición, o null. Solo avisa: se puede aplicar igual. */
+  private draftSchemaIssue: JvTextError | null = null;
   /** Error del texto (sintaxis o clave repetida), o null si es válido. */
   private draftIssue: JvTextError | null = null;
   /** Números de línea del texto en edición (se reutiliza mientras no cambie el número de líneas). */
@@ -140,11 +179,14 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   private scrollTo: string | null = null;
   /** Hay que desplazarse a la coincidencia actual del texto en edición tras pintar. */
   private scrollToEditMatch = false;
+  /** Hay que desplazarse a `targetLine` tras pintar. */
+  private scrollToTargetLine = false;
   private copiedTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly host: ElementRef<HTMLElement>,
     @Inject(JV_TEXTS) private readonly defaultTexts: JvTexts,
+    private readonly changeDetector: ChangeDetectorRef,
   ) {
     this.t = { ...JV_TEXTS_ES, ...defaultTexts };
   }
@@ -152,6 +194,11 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   /** Mensaje del error del texto en edición, o null si es válido. */
   get draftError(): string | null {
     return this.draftIssue?.message ?? null;
+  }
+
+  /** Aviso de lo que no cumple el esquema en el texto en edición, o null. No impide aplicarlo. */
+  get draftWarning(): string | null {
+    return this.draftSchemaIssue?.message ?? null;
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -173,10 +220,22 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
       const base = (this.lang && JV_I18N[this.lang]) || this.defaultTexts;
       // El español, debajo: cubre los textos que falten en una traducción propia
       this.t = { ...JV_TEXTS_ES, ...base, ...(this.texts ?? {}) };
-      // El error que se está mostrando, en el idioma nuevo
-      if (this.editing) this.draftIssue = this.checkDraft(this.draft);
+    }
+    if (changes["schema"]) {
+      this.schemaEvaluator = this.schema == null ? null : new JsonSchemaEvaluator(this.schema);
+    }
+    if (changes["schema"] || changes["value"]) {
+      this.applySchema();
+      this.forgetFieldErrors(changes["value"]?.previousValue);
+    }
+    if (changes["schema"] || changes["value"] || changes["lang"] || changes["texts"]) this.translateSchemaIssues();
+    // El error o el aviso que se está mostrando, con el idioma o el esquema nuevos
+    if (this.editing && (changes["schema"] || changes["lang"] || changes["texts"])) {
+      this.checkDraft();
     }
     if (changes["value"]) {
+      // En lectura, la línea resaltada puede ser otra en el JSON nuevo
+      if (!this.editing) this.targetLine = null;
       this.root = null;
       if (this.value !== undefined) {
         this.root = buildNode(this.value, JV_ROOT_KEY, null, null, 0, true, {
@@ -197,16 +256,23 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
       this.scrollToEditMatch = false;
       this.revealEditMatch();
     }
+    if (this.scrollToTargetLine) {
+      this.scrollToTargetLine = false;
+      this.revealTargetLine();
+    }
     let pointer: string | null = null;
+    let isMatch = false;
     if (this.scrollTo) {
       pointer = this.scrollTo;
+      isMatch = true;
       this.scrollTo = null;
     } else if (this.scrollPending && this.selectedKey) {
       pointer = this.selectedKey;
       this.scrollPending = false;
     }
     if (!pointer) return;
-    const selector = `[data-pointer="${CSS.escape(pointer)}"]`;
+    // De un resultado, solo su línea: su margen la deja a la vista bajo la barra
+    const selector = `[data-pointer="${CSS.escape(pointer)}"]${isMatch ? " > .jv__line" : ""}`;
     this.host.nativeElement
       .querySelector(selector)
       ?.scrollIntoView({ block: "nearest" });
@@ -217,6 +283,8 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   /** Busca un texto en las claves y en los valores (sin distinguir mayúsculas). */
   search(query: string): void {
     this.query = query;
+    // También si busca la aplicación, para que se vean los resultados
+    if (query) this.openTool = "search";
     if (this.editing) {
       this.current = 0;
       this.refreshHighlight();
@@ -244,14 +312,14 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     }
   }
 
-  /** Enter: siguiente; Mayús + Enter: anterior; Esc: borra la búsqueda. */
+  /** Enter: siguiente; Mayús + Enter: anterior; Esc: cierra el buscador. */
   onSearchKeydown(event: KeyboardEvent): void {
     if (event.key === "Enter") {
       event.preventDefault();
       this.goToMatch(event.shiftKey ? -1 : 1);
     } else if (event.key === "Escape") {
       event.preventDefault();
-      this.search("");
+      this.closeTool();
     }
   }
 
@@ -349,6 +417,134 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     }
   }
 
+  // ---- Barra de arriba: buscar e ir a una línea ----
+
+  /** Herramienta que se ve: la abierta, si no se ha desactivado. */
+  get visibleTool(): JvTool | null {
+    const isEnabled = this.openTool === "search" ? this.searchable : this.lineNavigation;
+    return isEnabled ? this.openTool : null;
+  }
+
+  /** Abre el buscador en lugar de los botones. */
+  openSearch(): void {
+    if (this.searchable) this.showTool("search");
+  }
+
+  /** Pide el número de línea al que ir, en lugar de los botones. Si había una búsqueda, se borra. */
+  openLineRequest(): void {
+    if (!this.lineNavigation) return;
+    if (this.query) this.search("");
+    this.showTool("line");
+  }
+
+  /** Cierra la herramienta abierta, borra la búsqueda y devuelve el foco al JSON. */
+  closeTool(): void {
+    if (this.query) this.search("");
+    this.openTool = null;
+    this.host.nativeElement.querySelector<HTMLElement>(".jv, .jv-edit__area")?.focus({ preventScroll: true });
+  }
+
+  private showTool(tool: JvTool): void {
+    if (!this.lineCount) return;
+    this.openTool = tool;
+    // Se pinta ya para poder darle el foco
+    this.changeDetector.detectChanges();
+    this.host.nativeElement.querySelector<HTMLInputElement>(".jv-tools__input")?.select();
+  }
+
+  // ---- Ir a una línea ----
+
+  /** Número de líneas del JSON completo (lectura) o del texto (edición); 0 si no hay datos. */
+  get lineCount(): number {
+    return this.editing ? this.draftLineNumbers.length : this.root?.closeLine ?? 0;
+  }
+
+  /** "Línea, del 1 al 57". */
+  get lineRequestLabel(): string {
+    return jvFormat(this.t.lineRange ?? "", { count: this.lineCount });
+  }
+
+  /** Ctrl/⌘ + G. Solo llega aquí con el foco dentro del visor: fuera, sigue siendo el atajo del navegador. */
+  @HostListener("keydown", ["$event"])
+  onViewerKeydown(event: KeyboardEvent): void {
+    const isShortcut =
+      (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "g";
+    if (!isShortcut || !this.lineNavigation || !this.lineCount) return;
+    event.preventDefault();
+    this.openLineRequest();
+  }
+
+  /** Va a la línea escrita y cierra la petición. Si no se ha escrito un número, no hace nada. */
+  confirmLineRequest(input: HTMLInputElement): void {
+    if (input.value === "") return;
+    this.goToLine(Number(input.value));
+    this.closeTool();
+  }
+
+  /** Enter va a la línea y Esc cierra. */
+  onLineRequestKeydown(event: KeyboardEvent, input: HTMLInputElement): void {
+    if (event.key === "Enter") {
+      // Sin esto, Enter enviaría el formulario que contenga al visor
+      event.preventDefault();
+      this.confirmLineRequest(input);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      this.closeTool();
+    }
+  }
+
+  /**
+   * Va a una línea y la resalta. En lectura abre los bloques plegados que la contienen; en edición pone el
+   * cursor al principio de la línea. Un número fuera del JSON va a la primera o a la última línea.
+   */
+  goToLine(line: number): void {
+    if (!this.lineCount || Number.isNaN(line)) return;
+    const targetLine = Math.min(Math.max(Math.trunc(line), 1), this.lineCount);
+    if (this.editing) {
+      this.moveCaretToLine(targetLine);
+    } else {
+      this.expandToLine(targetLine);
+    }
+    this.targetLine = targetLine;
+    this.scrollToTargetLine = true;
+  }
+
+  /** Abre los bloques que contienen una línea entre su apertura y su cierre. */
+  private expandToLine(line: number): void {
+    let container: JvNode | undefined = this.root ?? undefined;
+    while (container && container.line < line) {
+      this.overrides.set(container.pointer, true);
+      container = container.children.find((child) => child.line <= line && line <= child.closeLine);
+    }
+  }
+
+  private moveCaretToLine(line: number): void {
+    const area = this.host.nativeElement.querySelector<HTMLTextAreaElement>(".jv-edit__area");
+    if (!area) return;
+    const previousLines = this.draft.split("\n").slice(0, line - 1);
+    const lineStart = previousLines.reduce((offset, previousLine) => offset + previousLine.length + 1, 0);
+    area.focus({ preventScroll: true });
+    area.setSelectionRange(lineStart, lineStart);
+  }
+
+  /** Desplaza hasta `targetLine`. */
+  private revealTargetLine(): void {
+    const host = this.host.nativeElement;
+    const area = host.querySelector<HTMLTextAreaElement>(".jv-edit__area");
+    const highlight = host.querySelector<HTMLElement>(".jv-edit__highlight");
+    const line = host.querySelector<HTMLElement>(".jv__line--target, .jv-edit__target");
+    if (area && highlight && line) {
+      // El área de texto tiene su propio desplazamiento si se ha hecho más pequeña
+      const isVisible =
+        line.offsetTop >= area.scrollTop &&
+        line.offsetTop + line.offsetHeight <= area.scrollTop + area.clientHeight;
+      if (!isVisible) area.scrollTop = line.offsetTop - area.clientHeight / 2;
+      area.scrollLeft = 0;
+      this.syncHighlightScroll(area, highlight);
+    }
+    line?.scrollIntoView({ block: "nearest" });
+  }
+
   // ---- Tramos ([regions]) ----
 
   /** Tramo de [regions] que empieza en ese nodo, o undefined. */
@@ -360,6 +556,139 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   selectRegion(region: JvRegion, event: MouseEvent): void {
     event.stopPropagation();
     this.regionSelect.emit(region);
+  }
+
+  // ---- Esquema ([schema]) ----
+
+  /** Lo que dice el esquema de ese valor, o undefined si no dice nada. */
+  fieldOf(node: JvNode): JvSchemaField | undefined {
+    return this.schemaFields.get(node.pointer);
+  }
+
+  /** Errores del esquema en ese valor, para la ayuda de su línea; null si no hay. */
+  schemaErrorOf(node: JvNode): string | null {
+    return this.schemaErrors.get(node.pointer) ?? null;
+  }
+
+  /** Ancho de las casillas de número y texto: el de su valor, con unos límites. */
+  fieldWidth(field: JvSchemaField): number {
+    return Math.min(Math.max(field.text.length, 3), 48) + (field.control === "number" ? 4 : 0.5);
+  }
+
+  /** Se ha elegido uno de los valores posibles. */
+  chooseOption(node: JvNode, field: JvSchemaField, select: HTMLSelectElement): void {
+    const option = field.options[Number(select.value)];
+    // Se queda el valor actual hasta que llegue el JSON nuevo, por si quien usa el visor no lo acepta
+    select.value = String(field.selectedIndex);
+    if (option) this.changeNodeValue(node, option.value);
+  }
+
+  /** Se ha pulsado la casilla de un booleano. */
+  toggleBoolean(node: JvNode, field: JvSchemaField, checkbox: HTMLInputElement): void {
+    const { checked } = checkbox;
+    checkbox.checked = !checked;
+    this.changeNodeValue(node, checked);
+  }
+
+  /** Se ha elegido un color: se guarda como #rrggbb, con la opacidad que tuviera. */
+  chooseColor(node: JvNode, field: JvSchemaField, picker: HTMLInputElement): void {
+    const chosenColor = picker.value;
+    picker.value = field.hexColor;
+    const alpha = (field.color && parseCssColor(field.color)?.alpha) || "";
+    this.changeNodeValue(node, chosenColor + alpha);
+  }
+
+  /** Se ha escrito un número o un texto. Si no cumple el esquema se enseña el error y no se cambia. */
+  commitText(node: JvNode, field: JvSchemaField, input: HTMLInputElement): void {
+    if (!input.validity.badInput && input.value === field.text) {
+      this.fieldErrors.delete(node.pointer);
+      return;
+    }
+    const isEmptyNumber = field.control === "number" && input.value === "";
+    const value = field.control === "text" ? input.value : isEmptyNumber ? null : Number(input.value);
+    const [issue] = this.schemaEvaluator?.issuesOf(field.schemas, value) ?? [];
+    if (issue || input.validity.badInput) {
+      this.fieldErrors.set(node.pointer, this.issueMessage(issue ?? { pointer: "", text: "schemaType", params: { types: "number" } }));
+      return;
+    }
+    this.fieldErrors.delete(node.pointer);
+    input.value = field.text;
+    this.changeNodeValue(node, value);
+  }
+
+  /** Enter guarda lo escrito y Esc lo deshace. */
+  onFieldKeydown(event: KeyboardEvent, node: JvNode, field: JvSchemaField): void {
+    const input = event.target as HTMLInputElement;
+    if (event.key === "Enter") {
+      // Sin esto, Enter enviaría el formulario que contenga al visor
+      event.preventDefault();
+      this.commitText(node, field, input);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      input.value = field.text;
+      this.fieldErrors.delete(node.pointer);
+    }
+  }
+
+  /** Añade al final del array un elemento nuevo, con los valores iniciales de su esquema. */
+  addItem(node: JvNode, field: JvSchemaField): void {
+    const items = valueAtPointer(this.value, node.pointer);
+    if (!this.schemaEvaluator || !Array.isArray(items)) return;
+    const item = newArrayItem(this.schemaEvaluator, field.schemas, items);
+    if (item === undefined) return;
+    this.overrides.set(node.pointer, true);
+    this.changeNodeValue(node, [...items, item]);
+  }
+
+  /** Quita un elemento de su array. */
+  removeItem(node: JvNode): void {
+    const parentPointer = node.pointer.slice(0, node.pointer.lastIndexOf("/"));
+    this.valueEdit.emit(
+      changeAtPointer(this.value, parentPointer, (items) =>
+        (items as unknown[]).filter((_item, index) => index !== node.index),
+      ),
+    );
+  }
+
+  private changeNodeValue(node: JvNode, value: unknown): void {
+    if (jsonEquals(valueAtPointer(this.value, node.pointer), value)) return;
+    this.valueEdit.emit(changeAtPointer(this.value, node.pointer, () => value));
+  }
+
+  /** Comprueba el JSON con el esquema y prepara los controles de cada línea. */
+  private applySchema(): void {
+    this.schemaIssues = [];
+    this.schemaFields = new Map();
+    if (!this.schemaEvaluator || this.value === undefined) return;
+    const { issues, records } = this.schemaEvaluator.evaluateRoot(this.value);
+    this.schemaIssues = issues;
+    this.schemaFields = buildSchemaFields(this.schemaEvaluator, records, (pointer) =>
+      valueAtPointer(this.value, pointer),
+    );
+  }
+
+  private translateSchemaIssues(): void {
+    this.schemaErrors = new Map();
+    for (const issue of this.schemaIssues) {
+      const previous = this.schemaErrors.get(issue.pointer);
+      const message = this.issueMessage(issue);
+      if (previous?.split(" · ").includes(message)) continue;
+      this.schemaErrors.set(issue.pointer, previous ? `${previous} · ${message}` : message);
+    }
+  }
+
+  private issueMessage(issue: JvSchemaIssue): string {
+    return jvFormat(this.t[issue.text] ?? "", issue.params);
+  }
+
+  /** Olvida los errores de lo escrito en los valores que han cambiado. */
+  private forgetFieldErrors(previousValue: unknown): void {
+    for (const pointer of [...this.fieldErrors.keys()]) {
+      const isSame =
+        this.schemaFields.has(pointer) &&
+        jsonEquals(valueAtPointer(previousValue, pointer), valueAtPointer(this.value, pointer));
+      if (!isSame) this.fieldErrors.delete(pointer);
+    }
   }
 
   // ---- Acciones propias ----
@@ -443,7 +772,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   edit(): void {
     if (!this.editable || this.editing) return;
     this.draft = JSON.stringify(this.value ?? null, null, 2);
-    this.draftIssue = null;
+    this.checkDraft();
     this.setEditing(true);
     this.current = 0;
     this.refreshHighlight();
@@ -458,7 +787,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   /** Emite el JSON editado si es válido y vuelve al modo lectura. Devuelve si se aplicó. */
   applyEdit(): boolean {
-    this.draftIssue = this.checkDraft(this.draft);
+    this.checkDraft();
     if (this.draftIssue) return false;
     this.valueEdit.emit(JSON.parse(this.draft));
     this.setEditing(false);
@@ -467,7 +796,8 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   onDraftInput(text: string): void {
     this.draft = text;
-    this.draftIssue = this.checkDraft(text);
+    this.targetLine = null;
+    this.checkDraft();
     this.refreshHighlight();
   }
 
@@ -502,6 +832,11 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
       this.lineNumbersCache = Array.from({ length: count }, (_, i) => i + 1);
     }
     return this.lineNumbersCache;
+  }
+
+  /** Línea del aviso del esquema, para marcarla. */
+  get draftWarningLine(): number | null {
+    return this.draftSchemaIssue?.line ?? null;
   }
 
   /** Línea del error (sintaxis o clave repetida), para marcarla en rojo. */
@@ -540,7 +875,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   }
 
   hasError(node: JvNode): boolean {
-    return this.errorPointers.has(node.pointer);
+    return this.errorPointers.has(node.pointer) || this.schemaErrors.has(node.pointer);
   }
 
   open(node: JvNode): string {
@@ -591,11 +926,39 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   private setEditing(editing: boolean): void {
     this.editing = editing;
+    if (this.openTool === "line") this.openTool = null;
+    this.targetLine = null;
     this.editingChange.emit(editing);
   }
 
-  /** Primero la sintaxis; si es JSON válido, que no tenga claves repetidas. */
-  private checkDraft(text: string): JvTextError | null {
-    return jsonSyntaxIssue(text, this.t) ?? duplicateKeysIssue(text, this.t);
+  /**
+   * Comprueba el texto en edición: primero la sintaxis y, si es JSON válido, que no tenga claves repetidas.
+   * Sin esos errores, avisa de lo que no cumple el esquema.
+   */
+  private checkDraft(): void {
+    this.draftIssue = jsonSyntaxIssue(this.draft, this.t) ?? duplicateKeysIssue(this.draft, this.t);
+    this.draftSchemaIssue = this.draftIssue ? null : this.schemaDraftIssue(this.draft);
+  }
+
+  /** Primer error del esquema en un texto JSON válido. */
+  private schemaDraftIssue(text: string): JvTextError | null {
+    if (!this.schemaEvaluator) return null;
+    const value: unknown = JSON.parse(text);
+    const { issues } = this.schemaEvaluator.evaluateRoot(value);
+    if (!issues.length) return null;
+    const locations = pointerLocations(text);
+    const located = issues
+      .map((issue) => ({ issue, location: locations.get(issue.pointer) ?? { line: 1, column: 1 } }))
+      .sort((first, second) => first.location.line - second.location.line);
+    const [{ issue, location }] = located;
+    const path = issue.pointer === JV_ROOT_KEY ? "" : `${readablePath(value, issue.pointer)}: `;
+    return {
+      message: jvFormat(this.t.invalidSchema ?? "", {
+        location: jvFormat(this.t.location, { ...location }),
+        detail: path + this.issueMessage(issue),
+        more: issues.length > 1 ? jvFormat(this.t.andMore, { count: issues.length - 1 }) : "",
+      }),
+      line: location.line,
+    };
   }
 }

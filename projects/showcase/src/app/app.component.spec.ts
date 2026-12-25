@@ -34,13 +34,28 @@ describe('Showcase', () => {
     expect(lineAt('#/coches/1/wifi').textContent).toContain('false');
   });
 
+  it('con el esquema, cada valor se cambia desde su línea', () => {
+    const select = lineAt('#/coches/0/tipo').querySelector('select')!;
+    select.value = '1';
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect((fixture.componentInstance.train as typeof NIGHT_TRAIN).coches[0].tipo).toBe('literas');
+    expect(NIGHT_TRAIN.coches[0].tipo).toBe('butacas');
+
+    fixture.componentInstance.setToggle('schema', false);
+    fixture.detectChanges();
+    expect(host.querySelector('.jv select')).toBeNull();
+  });
+
   it('las opciones cambian el visor y el código', () => {
     fixture.componentInstance.setToggle('searchable', false);
     fixture.componentInstance.setToggle('errors', false);
+    fixture.componentInstance.setToggle('lineNavigation', false);
     fixture.detectChanges();
-    expect(host.querySelector('.jv-search')).toBeNull();
+    expect(host.querySelector('.jv-tools')).toBeNull();
     expect(host.querySelector('.jv__line--error')).toBeNull();
     expect(host.querySelector('.code__text')?.textContent).toContain('[searchable]="false"');
+    expect(host.querySelector('.code__text')?.textContent).toContain('[lineNavigation]="false"');
     expect(host.querySelector('.code__text')?.textContent).not.toContain('errorPointers');
   });
 

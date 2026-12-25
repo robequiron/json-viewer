@@ -4,11 +4,13 @@ import { ViewerOptions } from './models/viewer-options.model';
 export function templateCode(options: ViewerOptions): string {
   const attributes = ['[value]="tren"'];
   if (!options.searchable) attributes.push('[searchable]="false"');
+  if (!options.lineNavigation) attributes.push('[lineNavigation]="false"');
   if (!options.showLineNumbers) attributes.push('[showLineNumbers]="false"');
   if (!options.copyable) attributes.push('[copyable]="false"');
   if (options.defaultDepth !== 2) attributes.push(`[defaultDepth]="${options.defaultDepth}"`);
   if (options.lang !== 'es') attributes.push(`lang="${options.lang}"`);
   if (options.dark) attributes.push('class="oscuro"');
+  if (options.schema) attributes.push('[schema]="esquema"');
   if (options.errors) attributes.push('[errorPointers]="errores"');
   if (options.regions) attributes.push('[regions]="tramos"', '(regionSelect)="abrirFichero($event)"');
   if (options.actions) attributes.push('[actions]="acciones"', '(lineAction)="cambiar($event)"');

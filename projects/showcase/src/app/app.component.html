@@ -22,8 +22,10 @@
           <jv-json-viewer
             #viewer
             [value]="train"
+            [schema]="options.schema ? trainSchema : null"
             [selectedKey]="selectedKey"
             [searchable]="options.searchable"
+            [lineNavigation]="options.lineNavigation"
             [showLineNumbers]="options.showLineNumbers"
             [copyable]="options.copyable"
             [editable]="options.editable"
