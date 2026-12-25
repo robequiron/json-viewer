@@ -1,6 +1,6 @@
 {
   "name": "json-viewer-workspace",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Workspace de la librería @robequiron/json-viewer",
   "scripts": {
@@ -9,6 +9,7 @@
     "build": "ng build json-viewer",
     "build:prod": "ng build json-viewer --configuration production",
     "build:showcase": "ng build showcase",
+    "publish:npm": "npm run build:prod && npm publish ./dist/json-viewer",
     "test": "ng test json-viewer",
     "test:ci": "ng test json-viewer --watch=false --browsers=ChromeHeadless --code-coverage",
     "test:showcase": "ng test showcase --watch=false --browsers=ChromeHeadless"
