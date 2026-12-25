@@ -1,0 +1,18 @@
+# Dependencias
+/node_modules
+
+# Salidas de build
+/dist
+/out-tsc
+/coverage
+
+# Caché y logs
+/.angular
+npm-debug.log*
+yarn-error.log
+
+# Sistema y editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
