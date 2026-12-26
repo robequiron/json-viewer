@@ -282,6 +282,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   /** Busca un texto en las claves y en los valores (sin distinguir mayúsculas). */
   search(query: string): void {
+    this.changeDetector.markForCheck();
     this.query = query;
     // También si busca la aplicación, para que se vean los resultados
     if (query) this.openTool = "search";
@@ -303,6 +304,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   goToMatch(step: 1 | -1): void {
     const count = this.matchCount;
     if (!count) return;
+    this.changeDetector.markForCheck();
     this.current = (this.current + step + count) % count;
     if (this.editing) {
       this.refreshHighlight();
@@ -439,6 +441,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   /** Cierra la herramienta abierta, borra la búsqueda y devuelve el foco al JSON. */
   closeTool(): void {
+    this.changeDetector.markForCheck();
     if (this.query) this.search("");
     this.openTool = null;
     this.host.nativeElement.querySelector<HTMLElement>(".jv, .jv-edit__area")?.focus({ preventScroll: true });
@@ -499,6 +502,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
    */
   goToLine(line: number): void {
     if (!this.lineCount || Number.isNaN(line)) return;
+    this.changeDetector.markForCheck();
     const targetLine = Math.min(Math.max(Math.trunc(line), 1), this.lineCount);
     if (this.editing) {
       this.moveCaretToLine(targetLine);
@@ -739,9 +743,9 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   private copy(node: JvNode, kind: "value" | "path", text: string): void {
     const done = (): void => {
-      this.copiedKey = `${kind}:${node.pointer}`;
+      this.showCopied(`${kind}:${node.pointer}`);
       clearTimeout(this.copiedTimer);
-      this.copiedTimer = setTimeout(() => (this.copiedKey = null), 1500);
+      this.copiedTimer = setTimeout(() => this.showCopied(null), 1500);
       this.copied.emit({ pointer: node.pointer, kind, text });
     };
     if (navigator.clipboard?.writeText) {
@@ -749,6 +753,12 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     } else if (this.copyFallback(text)) {
       done();
     }
+  }
+
+  /** Pone o quita el aviso «Copiado». Llega fuera de un evento de la plantilla: hay que pedir que se pinte. */
+  private showCopied(copiedKey: string | null): void {
+    this.copiedKey = copiedKey;
+    this.changeDetector.markForCheck();
   }
 
   /** Copia sin la API del portapapeles (http sin https, navegadores antiguos). */
@@ -787,6 +797,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   /** Emite el JSON editado si es válido y vuelve al modo lectura. Devuelve si se aplicó. */
   applyEdit(): boolean {
+    this.changeDetector.markForCheck();
     this.checkDraft();
     if (this.draftIssue) return false;
     this.valueEdit.emit(JSON.parse(this.draft));
@@ -861,10 +872,12 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   }
 
   expandAll(): void {
+    this.changeDetector.markForCheck();
     this.forEachContainer((node) => this.overrides.set(node.pointer, true));
   }
 
   collapseAll(): void {
+    this.changeDetector.markForCheck();
     this.forEachContainer((node) =>
       this.overrides.set(node.pointer, node.depth === 0),
     );
@@ -926,6 +939,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   private setEditing(editing: boolean): void {
     this.editing = editing;
+    this.changeDetector.markForCheck();
     if (this.openTool === "line") this.openTool = null;
     this.targetLine = null;
     this.editingChange.emit(editing);

@@ -1,4 +1,4 @@
-import { SimpleChange } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ViewChild } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { JsonViewerComponent } from './json-viewer.component';
 import { JV_TEXTS, JV_TEXTS_EN } from './json-viewer.i18n';
@@ -14,6 +14,18 @@ const SAMPLE = {
   title: 'Hola',
 };
 
+/** Aplicación que solo se vuelve a pintar cuando se le pide, como las de Angular sin zone.js. */
+@Component({
+  standalone: true,
+  imports: [JsonViewerModule],
+  template: '<jv-json-viewer [value]="value"></jv-json-viewer>',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+class OnPushHostComponent {
+  @ViewChild(JsonViewerComponent) viewer!: JsonViewerComponent;
+  readonly value = SAMPLE;
+}
+
 describe('JsonViewerComponent', () => {
   let fixture: ComponentFixture<JsonViewerComponent>;
   let viewer: JsonViewerComponent;
@@ -27,13 +39,9 @@ describe('JsonViewerComponent', () => {
     setInputs(inputs);
   }
 
-  /** Cambia inputs como lo haría una plantilla: avisa con ngOnChanges y vuelve a pintar. */
+  /** Cambia inputs como lo haría una plantilla y vuelve a pintar. */
   function setInputs(inputs: Partial<JsonViewerComponent>): void {
-    const changes = Object.fromEntries(
-      Object.entries(inputs).map(([name, value]) => [name, new SimpleChange(undefined, value, false)])
-    );
-    Object.assign(viewer, inputs);
-    viewer.ngOnChanges(changes);
+    Object.entries(inputs).forEach(([name, value]) => fixture.componentRef.setInput(name, value));
     fixture.detectChanges();
   }
 
@@ -220,7 +228,8 @@ describe('JsonViewerComponent', () => {
       expect(viewer.draft.slice(area.selectionStart).startsWith('    "visible"')).toBeTrue();
       expect(document.activeElement).toBe(area);
       expect(host.querySelector('.jv-edit__target')).not.toBeNull();
-      viewer.onDraftInput('{}');
+      area.value = '{}';
+      area.dispatchEvent(new Event('input'));
       fixture.detectChanges();
       expect(host.querySelector('.jv-edit__target')).toBeNull();
     });
@@ -265,6 +274,25 @@ describe('JsonViewerComponent', () => {
     });
   });
 
+  it('los métodos que llama la aplicación piden pintar el visor', () => {
+    const hostFixture = TestBed.createComponent(OnPushHostComponent);
+    const hostElement = hostFixture.nativeElement as HTMLElement;
+    hostFixture.detectChanges();
+    const hostViewer = hostFixture.componentInstance.viewer;
+    hostViewer.collapseAll();
+    hostFixture.detectChanges();
+    expect(hostElement.querySelector('[data-pointer="#/config/visible"]')).toBeNull();
+    hostViewer.expandAll();
+    hostFixture.detectChanges();
+    expect(hostElement.querySelector('[data-pointer="#/config/visible"]')).not.toBeNull();
+    hostViewer.goToLine(2);
+    hostFixture.detectChanges();
+    expect(hostElement.querySelector('.jv__line--target')).not.toBeNull();
+    hostViewer.search('dos');
+    hostFixture.detectChanges();
+    expect(hostElement.querySelector('.jv__mark')).not.toBeNull();
+  });
+
   describe('copiar', () => {
     /** Copia con los botones de una línea y devuelve lo que se ha emitido. */
     async function copyBoth(pointer: string): Promise<JvCopyEvent[]> {
@@ -281,6 +309,28 @@ describe('JsonViewerComponent', () => {
     it('copia un texto tal cual y su ruta', async () => {
       createViewer({ value: SAMPLE });
       expect((await copyBoth('#/title')).map((event) => event.text)).toEqual(['Hola', 'title']);
+    });
+
+    it('el aviso «Copiado» se ve y se quita también dentro de un componente OnPush', async () => {
+      spyOn(navigator.clipboard, 'writeText').and.resolveTo();
+      const hostFixture = TestBed.createComponent(OnPushHostComponent);
+      hostFixture.detectChanges();
+      const button = (hostFixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.jv__copy')!;
+      jasmine.clock().install();
+      try {
+        button.click();
+        // El clic ya pide pintar: se gasta antes de que acabe la copia
+        hostFixture.detectChanges();
+        await Promise.resolve();
+        await Promise.resolve();
+        hostFixture.detectChanges();
+        expect(button.title).toBe('Copiado');
+        jasmine.clock().tick(1500);
+        hostFixture.detectChanges();
+        expect(button.title).not.toBe('Copiado');
+      } finally {
+        jasmine.clock().uninstall();
+      }
     });
 
     it('copia un objeto como JSON formateado', async () => {

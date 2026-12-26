@@ -1,6 +1,6 @@
 # @robequiron/json-viewer
 
-Visor de JSON para Angular 15, sin dependencias: plegado por bloques, resaltado de
+Visor de JSON para Angular 15 a 22, sin dependencias: plegado por bloques, resaltado de
 sintaxis, números de línea, selección de claves, marcas de error y modo edición
 opcional con detección de errores de sintaxis y de claves repetidas. Con un esquema JSON Schema
 2020-12, marca los errores y cambia cada valor desde su línea. Textos en
@@ -20,6 +20,9 @@ import { JsonViewerModule } from '@robequiron/json-viewer';
 })
 export class AppModule {}
 ```
+
+Funciona con Angular 15 (desde la 15.1.1) a 22, también en aplicaciones sin zone.js, como las que se crean por
+defecto desde Angular 21. En un componente standalone, añade `JsonViewerModule` a sus `imports`.
 
 ## Uso
 
