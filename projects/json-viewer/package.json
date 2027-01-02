@@ -1,6 +1,6 @@
 {
   "name": "@robequiron/json-viewer",
-  "version": "1.5.1",
+  "version": "2.0.0",
   "description": "Visor de JSON para Angular 15 a 22: plegado por bloques, resaltado de sintaxis, números de línea, selección, marcas de error, edición y traducciones. Sin dependencias.",
   "license": "MIT",
   "peerDependencies": {
