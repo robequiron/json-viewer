@@ -8,12 +8,18 @@ import {
   Inject,
   Input,
   OnChanges,
+  OnDestroy,
   Output,
   SimpleChanges,
 } from "@angular/core";
 import { JV_I18N, JV_TEXTS, JV_TEXTS_ES, jvFormat, jvPlural } from "./json-viewer.i18n";
 import { JvCopyEvent } from "./models/copy.model";
+import { JvDraftLine, JvTextRange } from "./models/draft.model";
+import { JvEditGroup } from "./models/edit-group.model";
+import { JvEditMode } from "./models/edit-mode.model";
 import { JvLineAction, JvLineActionEvent } from "./models/line-action.model";
+import { JvEmittedChange } from "./models/history.model";
+import { JvDropTarget, JvSortDirection } from "./models/property-move.model";
 import { JvRegion } from "./models/region.model";
 import { JvTextError } from "./models/json-check.model";
 import { JvNode } from "./models/node.model";
@@ -23,19 +29,29 @@ import { JvSchemaField } from "./models/schema-field.model";
 import { JvSchema } from "./models/schema.model";
 import { JvTexts } from "./models/texts.model";
 import { JvTool } from "./models/tool.model";
-import { JsonSchemaEvaluator } from "./json-schema.evaluator";
-import { buildSchemaFields, newArrayItem } from "./json-schema.fields";
+import { JsonDraft, textChange } from "./json-draft";
+import { JsonHistory } from "./json-history";
+import { PropertyDrag } from "./property-drag";
+import { isJsonObject, JsonSchemaEvaluator } from "./json-schema.evaluator";
+import { buildSchemaFields, identifierIssues, newArrayItem } from "./json-schema.fields";
 import {
   buildNode,
   changeAtPointer,
+  commonPropertyPaths,
   duplicateKeysIssue,
+  escapeSegment,
   JV_ROOT_KEY,
   highlightJson,
+  isIntegerKey,
   jsonEquals,
+  jsonEqualsInOrder,
   jsonSyntaxIssue,
+  moveProperty,
+  parentPointer,
   parseCssColor,
   pointerLocations,
   readablePath,
+  sortProperties,
   splitMatches,
   valueAtPointer,
 } from "./json-viewer.utils";
@@ -48,19 +64,24 @@ export const JV_MAX_LINE_ACTIONS = 4;
   templateUrl: "./json-viewer.component.html",
   styleUrls: ["./json-viewer.component.scss"],
 })
-export class JsonViewerComponent implements OnChanges, AfterViewChecked {
+export class JsonViewerComponent implements OnChanges, AfterViewChecked, OnDestroy {
   @Input() value: unknown;
   /** Clave del nodo seleccionado en el árbol: se despliega su camino y se resalta. */
   @Input() selectedKey: string | null = null;
   /**
-   * Esquema JSON Schema 2020-12 del JSON. Marca los valores que no lo cumplen y, con [editable], permite
-   * cambiar cada valor desde su línea con el control que le corresponde.
+   * Esquema JSON Schema 2020-12 del JSON. Marca los valores que no lo cumplen y, en la edición visual, decide
+   * el control de cada valor.
    */
   @Input() schema?: JvSchema | null;
   /** Punteros (formato "#/...") con errores de validación. */
   @Input() errorPointers: Set<string> = new Set();
   /** Niveles desplegados por defecto (0 = solo la raíz). */
   @Input() defaultDepth = 2;
+  /**
+   * Niveles de la línea de expansión, arriba a la izquierda: en 0 se contrae todo, cada paso abre un nivel más
+   * y, tras el último, «T» lo expande todo. Con 0 niveles no se muestra.
+   */
+  @Input() expansionLevels = 5;
   /** Muestra los números de línea a la izquierda. */
   @Input() showLineNumbers = true;
   /**
@@ -98,17 +119,25 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
    */
   @Input() regions: JvRegion[] = [];
   // ---- Edición (opcional) ----
-  /**
-   * Permite pasar a modo edición y, con [schema], cambiar los valores desde su línea (por defecto el visor
-   * es de solo lectura).
-   */
+  /** Permite pasar a modo edición con edit(). Fuera de él, el visor es siempre de solo lectura. */
   @Input() editable = false;
+  /** Muestra arriba a la derecha, si es `editable`, los botones de deshacer y rehacer, y activa sus atajos. */
+  @Input() undoable = true;
+  /** Permite, en la edición visual, arrastrar una propiedad a otra posición de su mismo objeto. */
+  @Input() reorderable = true;
+  /** Muestra, en la edición visual, los botones que ordenan alfabéticamente las propiedades de un objeto. */
+  @Input() sortable = true;
+  /** Cómo se empieza a editar: "visual" (un control en cada valor) o "text". Después se cambia con sus botones. */
+  @Input() editMode: JvEditMode = "visual";
   /** Texto del botón Aplicar (por defecto, el del idioma). */
   @Input() applyText?: string;
   /** Texto del botón Cancelar (por defecto, el del idioma). */
   @Input() cancelText?: string;
 
-  /** JSON editado y válido, al pulsar Aplicar o al cambiar un valor desde su línea. Quien lo use decide qué hacer con él. */
+  /**
+   * JSON editado y válido, al pulsar Aplicar, y el que había antes, al deshacer o rehacer en modo lectura.
+   * Quien lo use decide qué hacer con él.
+   */
   @Output() readonly valueEdit = new EventEmitter<unknown>();
   /** Se emite al entrar (true) o salir (false) del modo edición. */
   @Output() readonly editingChange = new EventEmitter<boolean>();
@@ -127,8 +156,8 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   root: JvNode | null = null;
   /** Si está en modo edición. */
   editing = false;
-  /** Texto que se está editando. */
-  draft = "";
+  /** Cómo se está editando. */
+  currentEditMode: JvEditMode = "visual";
   /** Texto buscado. */
   query = "";
   /** Nodos que coinciden, en el orden del JSON. */
@@ -159,6 +188,24 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   private readonly matchByPointer = new Map<string, JvMatch>();
   /** Bloques que se abren para enseñar los resultados (sin tocar lo que plegó el usuario). */
   private readonly revealed = new Set<string>();
+  /** Niveles abiertos elegidos con la línea de expansión; null si son los de [defaultDepth]. */
+  private openDepth: number | null = null;
+  /** Bloque seleccionado en la edición visual: el de [selectedKey] o el de la última clave pulsada. */
+  private editedKey: string | null = null;
+  /** Elementos que se editan a la vez, si `editedKey` es un array de objetos. */
+  private editGroup: JvEditGroup | null = null;
+  /** JSON que se está editando, hasta que se aplica. */
+  private editedValue: unknown;
+  /** Cambios de la edición visual sin aplicar. Los de la edición de texto los lleva `draftText`. */
+  private readonly editHistory = new JsonHistory();
+  /** Cambios aplicados que la aplicación ha aceptado. */
+  private readonly appliedHistory = new JsonHistory();
+  /** Último cambio emitido que la aplicación aún no ha devuelto en [value]; null si no hay ninguno. */
+  private emittedChange: JvEmittedChange | null = null;
+  /** Propiedad que se está arrastrando, o null. */
+  private drag: PropertyDrag | null = null;
+  /** Propiedad movida con el teclado, para devolverle el foco tras pintar. */
+  private movedPointer: string | null = null;
   /** Comprueba el JSON con [schema]; null si no hay esquema. */
   private schemaEvaluator: JsonSchemaEvaluator | null = null;
   /** Lo que dice el esquema de cada valor, por puntero. */
@@ -171,8 +218,14 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   private draftSchemaIssue: JvTextError | null = null;
   /** Error del texto (sintaxis o clave repetida), o null si es válido. */
   private draftIssue: JvTextError | null = null;
-  /** Números de línea del texto en edición (se reutiliza mientras no cambie el número de líneas). */
-  private lineNumbersCache: number[] = [];
+  /** Trozos coloreados del texto en edición completo, también lo contraído. */
+  private fullSegments: JvHighlightSegment[] = [];
+  /** Texto en edición, con sus bloques contraídos y su historial de deshacer. */
+  private draftText = new JsonDraft();
+  /** Selección del área de texto antes del cambio que se está haciendo. */
+  private selectionBeforeInput: JvTextRange | null = null;
+  /** Hay que desplazarse a la línea del cursor del texto en edición tras pintar. */
+  private scrollToCaret = false;
   /** Hay que desplazarse al bloque seleccionado tras pintar. */
   private scrollPending = false;
   /** Puntero del resultado de búsqueda al que desplazarse tras pintar. */
@@ -191,8 +244,39 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     this.t = { ...JV_TEXTS_ES, ...defaultTexts };
   }
 
-  /** Mensaje del error del texto en edición, o null si es válido. */
+  /** Texto completo que se está editando, también con lo contraído. */
+  get draft(): string {
+    return this.draftText.text;
+  }
+
+  /** Texto del área: el que se está editando, con «…» en lugar de lo contraído. */
+  get visibleDraft(): string {
+    return this.draftText.visibleText;
+  }
+
+  /** Líneas que se ven del texto en edición. */
+  get draftLines(): JvDraftLine[] {
+    return this.draftText.lines;
+  }
+
+  /** Si se está editando con un control en cada valor. */
+  get isVisualEditing(): boolean {
+    return this.editing && this.currentEditMode === "visual";
+  }
+
+  /** Si se está editando el JSON como texto. */
+  get isTextEditing(): boolean {
+    return this.editing && this.currentEditMode === "text";
+  }
+
+  /** JSON que se ve: el de la aplicación o, al editar, el que tiene los cambios sin aplicar. */
+  get shownValue(): unknown {
+    return this.editing ? this.editedValue : this.value;
+  }
+
+  /** Mensaje de lo que impide aplicar la edición (error del texto o valor mal escrito), o null. */
   get draftError(): string | null {
+    if (this.isVisualEditing) return [...this.fieldErrors.values()][0] ?? null;
     return this.draftIssue?.message ?? null;
   }
 
@@ -224,26 +308,27 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     if (changes["schema"]) {
       this.schemaEvaluator = this.schema == null ? null : new JsonSchemaEvaluator(this.schema);
     }
-    if (changes["schema"] || changes["value"]) {
+    if (changes["defaultDepth"]) this.openDepth = null;
+    if (changes["value"]) this.recordValueChange(changes["value"].previousValue);
+    // Un JSON nuevo no cambia el que se está editando: se ve al salir de la edición
+    const isNewValue = !!changes["value"] && !this.editing;
+    if (isNewValue) {
+      // La línea resaltada puede ser otra en el JSON nuevo
+      this.targetLine = null;
+      this.refreshTree(changes["value"].previousValue);
+    } else if (changes["schema"]) {
       this.applySchema();
-      this.forgetFieldErrors(changes["value"]?.previousValue);
+      this.refreshEditGroup();
+      this.forgetFieldErrors(this.shownValue);
     }
-    if (changes["schema"] || changes["value"] || changes["lang"] || changes["texts"]) this.translateSchemaIssues();
-    // El error o el aviso que se está mostrando, con el idioma o el esquema nuevos
-    if (this.editing && (changes["schema"] || changes["lang"] || changes["texts"])) {
-      this.checkDraft();
+    if (changes["schema"] || changes["lang"] || changes["texts"]) {
+      this.translateSchemaIssues();
+      // El error o el aviso que se está mostrando, con el idioma o el esquema nuevos
+      if (this.editing) this.checkDraft();
     }
-    if (changes["value"]) {
-      // En lectura, la línea resaltada puede ser otra en el JSON nuevo
-      if (!this.editing) this.targetLine = null;
-      this.root = null;
-      if (this.value !== undefined) {
-        this.root = buildNode(this.value, JV_ROOT_KEY, null, null, 0, true, {
-          next: 1,
-        });
-      }
-      // Los resultados se recalculan con el JSON nuevo
-      if (this.query) this.runSearch(false);
+    if (changes["selectedKey"]) {
+      this.editedKey = this.selectedKey;
+      this.refreshEditGroup();
     }
     if (changes["selectedKey"] && this.selectedKey) {
       this.revealPath(this.selectedKey);
@@ -259,6 +344,15 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     if (this.scrollToTargetLine) {
       this.scrollToTargetLine = false;
       this.revealTargetLine();
+    }
+    if (this.scrollToCaret) {
+      this.scrollToCaret = false;
+      this.revealCaret();
+    }
+    if (this.movedPointer !== null) {
+      const handle = `[data-pointer="${CSS.escape(this.movedPointer)}"] > .jv__line .jv__grip`;
+      this.movedPointer = null;
+      this.host.nativeElement.querySelector<HTMLElement>(handle)?.focus();
     }
     let pointer: string | null = null;
     let isMatch = false;
@@ -278,6 +372,22 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
       ?.scrollIntoView({ block: "nearest" });
   }
 
+  ngOnDestroy(): void {
+    this.drag?.stop();
+  }
+
+  /** Vuelve a montar el árbol con el JSON que se ve. `previousValue` es el que se veía antes. */
+  private refreshTree(previousValue: unknown): void {
+    const value = this.shownValue;
+    this.applySchema();
+    this.forgetFieldErrors(previousValue);
+    this.translateSchemaIssues();
+    this.refreshEditGroup();
+    this.root = value === undefined ? null : buildNode(value, JV_ROOT_KEY, null, null, 0, true, { next: 1 });
+    // Los resultados se recalculan con el JSON nuevo
+    if (this.query) this.runSearch(false);
+  }
+
   // ---- Búsqueda ----
 
   /** Busca un texto en las claves y en los valores (sin distinguir mayúsculas). */
@@ -286,9 +396,10 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     this.query = query;
     // También si busca la aplicación, para que se vean los resultados
     if (query) this.openTool = "search";
-    if (this.editing) {
+    if (this.isTextEditing) {
       this.current = 0;
       this.refreshHighlight();
+      this.unfoldCurrentMatch();
       this.scrollToEditMatch = this.current >= 0;
     } else {
       this.runSearch(true);
@@ -297,7 +408,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   /** Número de coincidencias: en el árbol (lectura) o en el texto (edición). */
   get matchCount(): number {
-    return this.editing ? this.editMatchCount : this.matches.length;
+    return this.isTextEditing ? this.editMatchCount : this.matches.length;
   }
 
   /** Pasa al resultado siguiente (o al anterior con -1), dando la vuelta al final. */
@@ -306,8 +417,9 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     if (!count) return;
     this.changeDetector.markForCheck();
     this.current = (this.current + step + count) % count;
-    if (this.editing) {
+    if (this.isTextEditing) {
       this.refreshHighlight();
+      this.unfoldCurrentMatch();
       this.scrollToEditMatch = true;
     } else {
       this.scrollTo = this.matches[this.current].node.pointer;
@@ -390,8 +502,22 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
       this.current = 0;
       result = highlightJson(this.draft, this.query, this.current);
     }
-    this.draftSegments = result.segments;
+    this.fullSegments = result.segments;
+    this.draftSegments = this.draftText.visibleSegments(result.segments);
     this.editMatchCount = result.matchCount;
+  }
+
+  /** Expande lo que oculte la coincidencia actual del texto en edición. */
+  private unfoldCurrentMatch(): void {
+    let start = 0;
+    for (const segment of this.fullSegments) {
+      const end = start + segment.text.length;
+      if (segment.current) {
+        this.changeFolds(() => this.draftText.reveal({ start, end }));
+        return;
+      }
+      start = end;
+    }
   }
 
   /** Desplaza hasta la coincidencia actual del texto en edición. */
@@ -459,7 +585,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   /** Número de líneas del JSON completo (lectura) o del texto (edición); 0 si no hay datos. */
   get lineCount(): number {
-    return this.editing ? this.draftLineNumbers.length : this.root?.closeLine ?? 0;
+    return this.isTextEditing ? this.draftText.lineCount : this.root?.closeLine ?? 0;
   }
 
   /** "Línea, del 1 al 57". */
@@ -467,14 +593,31 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     return jvFormat(this.t.lineRange ?? "", { count: this.lineCount });
   }
 
-  /** Ctrl/⌘ + G. Solo llega aquí con el foco dentro del visor: fuera, sigue siendo el atajo del navegador. */
+  /**
+   * Ctrl/⌘ + G y, en la edición visual, Ctrl/⌘ + Enter y Esc. Solo llega aquí con el foco dentro del visor:
+   * fuera, siguen siendo los atajos del navegador.
+   */
   @HostListener("keydown", ["$event"])
   onViewerKeydown(event: KeyboardEvent): void {
+    if (this.isVisualEditing) this.onVisualKeydown(event);
+    this.onHistoryKeydown(event);
     const isShortcut =
       (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "g";
     if (!isShortcut || !this.lineNavigation || !this.lineCount) return;
     event.preventDefault();
     this.openLineRequest();
+  }
+
+  /** Ctrl/⌘ + Enter aplica y Esc cancela, si no lo ha usado ya el control que tiene el foco. */
+  private onVisualKeydown(event: KeyboardEvent): void {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      this.applyEdit();
+    } else if (event.key === "Escape" && !event.defaultPrevented) {
+      // En una lista o en un color, Esc cierra su ventana
+      const target = event.target as HTMLElement;
+      if (!target.matches("select, input[type=color]")) this.cancelEdit();
+    }
   }
 
   /** Va a la línea escrita y cierra la petición. Si no se ha escrito un número, no hace nada. */
@@ -497,14 +640,14 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   }
 
   /**
-   * Va a una línea y la resalta. En lectura abre los bloques plegados que la contienen; en edición pone el
-   * cursor al principio de la línea. Un número fuera del JSON va a la primera o a la última línea.
+   * Va a una línea y la resalta. En lectura abre los bloques plegados que la contienen; en edición, también, y pone
+   * el cursor al principio de la línea. Un número fuera del JSON va a la primera o a la última línea.
    */
   goToLine(line: number): void {
     if (!this.lineCount || Number.isNaN(line)) return;
     this.changeDetector.markForCheck();
     const targetLine = Math.min(Math.max(Math.trunc(line), 1), this.lineCount);
-    if (this.editing) {
+    if (this.isTextEditing) {
       this.moveCaretToLine(targetLine);
     } else {
       this.expandToLine(targetLine);
@@ -523,12 +666,11 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   }
 
   private moveCaretToLine(line: number): void {
-    const area = this.host.nativeElement.querySelector<HTMLTextAreaElement>(".jv-edit__area");
-    if (!area) return;
-    const previousLines = this.draft.split("\n").slice(0, line - 1);
-    const lineStart = previousLines.reduce((offset, previousLine) => offset + previousLine.length + 1, 0);
-    area.focus({ preventScroll: true });
-    area.setSelectionRange(lineStart, lineStart);
+    const start = this.draftText.lineStart(line);
+    // Con el salto de línea anterior, que es lo que oculta un bloque contraído
+    this.changeFolds(() => this.draftText.reveal({ start: Math.max(0, start - 1), end: start }));
+    this.editArea?.focus({ preventScroll: true });
+    this.selectDraft({ start, end: start });
   }
 
   /** Desplaza hasta `targetLine`. */
@@ -582,7 +724,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   /** Se ha elegido uno de los valores posibles. */
   chooseOption(node: JvNode, field: JvSchemaField, select: HTMLSelectElement): void {
     const option = field.options[Number(select.value)];
-    // Se queda el valor actual hasta que llegue el JSON nuevo, por si quien usa el visor no lo acepta
+    // Lo cambia el visor al pintar el JSON nuevo
     select.value = String(field.selectedIndex);
     if (option) this.changeNodeValue(node, option.value);
   }
@@ -608,26 +750,49 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
       this.fieldErrors.delete(node.pointer);
       return;
     }
-    const isEmptyNumber = field.control === "number" && input.value === "";
-    const value = field.control === "text" ? input.value : isEmptyNumber ? null : Number(input.value);
-    const [issue] = this.schemaEvaluator?.issuesOf(field.schemas, value) ?? [];
-    if (issue || input.validity.badInput) {
-      this.fieldErrors.set(node.pointer, this.issueMessage(issue ?? { pointer: "", text: "schemaType", params: { types: "number" } }));
+    const error = this.fieldInputError(field, input);
+    if (error) {
+      this.fieldErrors.set(node.pointer, error);
       return;
     }
     this.fieldErrors.delete(node.pointer);
+    const value = this.fieldInputValue(field, input);
     input.value = field.text;
     this.changeNodeValue(node, value);
   }
 
-  /** Enter guarda lo escrito y Esc lo deshace. */
+  /** Al corregir un valor, su error se quita mientras se escribe, para poder aplicar sin salir antes del campo. */
+  onFieldInput(node: JvNode, field: JvSchemaField, input: HTMLInputElement): void {
+    if (this.fieldErrors.has(node.pointer) && !this.fieldInputError(field, input)) this.fieldErrors.delete(node.pointer);
+  }
+
+  private fieldInputValue(field: JvSchemaField, input: HTMLInputElement): unknown {
+    if (field.control === "text") return input.value;
+    return input.value === "" ? null : Number(input.value);
+  }
+
+  /** Por qué no se puede guardar lo escrito, o null si se puede. */
+  private fieldInputError(field: JvSchemaField, input: HTMLInputElement): string | null {
+    const value = this.fieldInputValue(field, input);
+    const [issue] = this.schemaEvaluator?.issuesOf(field.schemas, value) ?? [];
+    if (issue) return this.issueMessage(issue);
+    const isNumber = !input.validity.badInput && (value !== null || field.acceptsNull);
+    return isNumber ? null : this.issueMessage({ pointer: "", text: "schemaType", params: { types: "number" } });
+  }
+
+  /** Enter guarda lo escrito y Esc lo deshace; si no hay nada que deshacer, Esc cancela la edición. */
   onFieldKeydown(event: KeyboardEvent, node: JvNode, field: JvSchemaField): void {
     const input = event.target as HTMLInputElement;
-    if (event.key === "Enter") {
+    const isUnchanged = input.value === field.text && !input.validity.badInput && !this.fieldErrors.has(node.pointer);
+    if ((event.ctrlKey || event.metaKey) && ["z", "y"].includes(event.key.toLowerCase()) && !isUnchanged) {
+      // Mientras se escribe, deshacer es el de la casilla y no el del visor
+      event.stopPropagation();
+    } else if (event.key === "Enter") {
       // Sin esto, Enter enviaría el formulario que contenga al visor
       event.preventDefault();
       this.commitText(node, field, input);
     } else if (event.key === "Escape") {
+      if (isUnchanged) return;
       event.preventDefault();
       input.value = field.text;
       this.fieldErrors.delete(node.pointer);
@@ -636,7 +801,7 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   /** Añade al final del array un elemento nuevo, con los valores iniciales de su esquema. */
   addItem(node: JvNode, field: JvSchemaField): void {
-    const items = valueAtPointer(this.value, node.pointer);
+    const items = valueAtPointer(this.shownValue, node.pointer);
     if (!this.schemaEvaluator || !Array.isArray(items)) return;
     const item = newArrayItem(this.schemaEvaluator, field.schemas, items);
     if (item === undefined) return;
@@ -646,29 +811,224 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   /** Quita un elemento de su array. */
   removeItem(node: JvNode): void {
-    const parentPointer = node.pointer.slice(0, node.pointer.lastIndexOf("/"));
-    this.valueEdit.emit(
-      changeAtPointer(this.value, parentPointer, (items) =>
+    this.changeEditedValue(
+      changeAtPointer(this.shownValue, parentPointer(node.pointer) ?? JV_ROOT_KEY, (items) =>
         (items as unknown[]).filter((_item, index) => index !== node.index),
       ),
     );
   }
 
   private changeNodeValue(node: JvNode, value: unknown): void {
-    if (jsonEquals(valueAtPointer(this.value, node.pointer), value)) return;
-    this.valueEdit.emit(changeAtPointer(this.value, node.pointer, () => value));
+    if (jsonEquals(valueAtPointer(this.shownValue, node.pointer), value)) return;
+    const pointers = this.groupPointers(node.pointer);
+    this.changeEditedValue(
+      pointers.reduce((changed, pointer) => changeAtPointer(changed, pointer, () => value), this.shownValue),
+    );
+  }
+
+  // ---- Orden de las propiedades ----
+
+  /** Si hay que enseñar los botones de ordenar. */
+  get canShowSort(): boolean {
+    return this.sortable && this.isVisualEditing;
+  }
+
+  /** Objeto que ordenan los botones: el que contiene la propiedad seleccionada o, sin ninguna, la raíz; o null. */
+  get sortedPointer(): string | null {
+    if (!this.isVisualEditing) return null;
+    const isSelectedKey = this.editedKey !== null && valueAtPointer(this.editedValue, this.editedKey) !== undefined;
+    const pointer = (isSelectedKey && parentPointer(this.editedKey!)) || JV_ROOT_KEY;
+    const level = valueAtPointer(this.editedValue, pointer);
+    return isJsonObject(level) && Object.keys(level).length > 1 ? pointer : null;
+  }
+
+  /** Ayuda de un botón de ordenar, con el objeto que ordena. */
+  sortTitle(direction: JvSortDirection): string {
+    const label = (direction === "asc" ? this.t.sortAscending : this.t.sortDescending) ?? "";
+    const pointer = this.sortedPointer;
+    return pointer === null || pointer === JV_ROOT_KEY ? label : `${label}: ${readablePath(this.editedValue, pointer)}`;
+  }
+
+  /**
+   * Ordena alfabéticamente, en la edición visual, las propiedades del nivel de la seleccionada (sin ninguna, las
+   * de la raíz). No cambia el orden dentro de cada una.
+   */
+  sortLevel(direction: JvSortDirection): void {
+    if (this.sortedPointer !== null) this.changeOrder(this.sortedPointer, (level) => sortProperties(level, direction));
+  }
+
+  /**
+   * Mueve una propiedad, en la edición visual, a otra posición de su objeto (desde 0). Las claves que son un
+   * número entero van siempre las primeras y no se mueven.
+   */
+  moveKey(pointer: string, position: number): void {
+    const parent = parentPointer(pointer);
+    if (parent === null || !this.isVisualEditing || !isJsonObject(valueAtPointer(this.editedValue, parent))) return;
+    this.changeOrder(parent, (level) => {
+      const key = Object.keys(level).find((name) => `${parent}/${escapeSegment(name)}` === pointer);
+      return key === undefined ? level : moveProperty(level, key, Math.max(position, 0));
+    });
+  }
+
+  /** Si esa propiedad se puede arrastrar. Con un array de objetos seleccionado, las de sus elementos no. */
+  canMove(node: JvNode): boolean {
+    return (
+      this.reorderable &&
+      this.isVisualEditing &&
+      node.name !== null &&
+      !isIntegerKey(node.name) &&
+      this.groupPath(node.pointer) === null
+    );
+  }
+
+  /** Se ha pulsado el asa o la clave de una propiedad. Con el dedo, solo cuenta el asa: la clave desplaza el JSON. */
+  startDrag(event: PointerEvent, node: JvNode, isHandle: boolean): void {
+    if (event.button !== 0 || !this.canMove(node) || (!isHandle && event.pointerType === "touch")) return;
+    this.drag?.stop();
+    this.drag = new PropertyDrag({
+      event,
+      pointer: node.pointer,
+      firstPosition: this.levelKeys(node.pointer).filter(isIntegerKey).length,
+      onChange: () => this.changeDetector.markForCheck(),
+      onDrop: (position) => this.moveKey(node.pointer, position),
+    });
+  }
+
+  /** Flechas arriba y abajo en el asa: mueven la propiedad una posición. */
+  onGripKeydown(event: KeyboardEvent, node: JvNode): void {
+    const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const position = this.levelKeys(node.pointer).indexOf(node.name ?? "") + step;
+    if (position < 0) return;
+    this.moveKey(node.pointer, position);
+    this.movedPointer = node.pointer;
+  }
+
+  /** Si se está arrastrando alguna propiedad. */
+  get isDragging(): boolean {
+    return !!this.drag?.isActive;
+  }
+
+  isDragged(node: JvNode): boolean {
+    return this.isDragging && this.drag?.pointer === node.pointer;
+  }
+
+  /** Dónde se soltaría la propiedad, si es junto a ese bloque; si no, null. */
+  dropTargetAt(node: JvNode): JvDropTarget | null {
+    const target = this.drag?.target ?? null;
+    return target?.pointer === node.pointer ? target : null;
+  }
+
+  /** Distancia a la izquierda de la línea que marca dónde se soltaría. */
+  get dropIndent(): number {
+    return this.drag?.indent ?? 0;
+  }
+
+  /** Claves del objeto que contiene una propiedad. */
+  private levelKeys(pointer: string): string[] {
+    const level = valueAtPointer(this.shownValue, parentPointer(pointer) ?? JV_ROOT_KEY);
+    return isJsonObject(level) ? Object.keys(level) : [];
+  }
+
+  private changeOrder(pointer: string, change: (level: Record<string, unknown>) => Record<string, unknown>): void {
+    this.changeDetector.markForCheck();
+    const value = changeAtPointer(this.shownValue, pointer, (level) => change(level as Record<string, unknown>));
+    if (!jsonEqualsInOrder(value, this.shownValue)) this.changeEditedValue(value);
+  }
+
+  // ---- Edición de los elementos de un array a la vez ----
+
+  /**
+   * Pulsación de una clave. En la edición visual, si es la de un array de objetos, sus elementos se editan a la
+   * vez hasta que se pulsa otra clave o la misma.
+   */
+  selectKey(node: JvNode): void {
+    if (this.isVisualEditing) {
+      this.editedKey = this.editGroup?.pointer === node.pointer ? null : node.pointer;
+      this.refreshEditGroup();
+    }
+    this.keySelect.emit(node.pointer);
+  }
+
+  /** Si ese valor no se puede cambiar en todos los elementos a la vez: no es común o es un identificador. */
+  isLocked(node: JvNode): boolean {
+    const path = this.groupPath(node.pointer);
+    return !!path && !this.editGroup?.commonPaths.has(path);
+  }
+
+  /** Por qué no se puede cambiar ese valor en todos los elementos a la vez, o null si se puede. */
+  lockedReason(node: JvNode): string | null {
+    if (!this.isLocked(node)) return null;
+    return (this.fieldOf(node)?.isIdentifier ? this.t.identifierLocked : this.t.groupLocked) ?? null;
+  }
+
+  /** Aviso de que se editan varios elementos a la vez, o null. */
+  get editGroupNotice(): string | null {
+    if (!this.editGroup) return null;
+    const { pointer, count } = this.editGroup;
+    return jvFormat(this.t.groupEditing ?? "", { count, path: readablePath(this.shownValue, pointer) });
+  }
+
+  private refreshEditGroup(): void {
+    this.editGroup = null;
+    if (!this.isVisualEditing || this.editedKey === null) return;
+    const items = valueAtPointer(this.shownValue, this.editedKey);
+    if (!Array.isArray(items) || items.length < 2 || !items.every(isJsonObject)) return;
+    this.editGroup = {
+      pointer: this.editedKey,
+      count: items.length,
+      commonPaths: new Set(commonPropertyPaths(items as Record<string, unknown>[])),
+    };
+    for (const [pointer, field] of this.schemaFields) {
+      if (field.isIdentifier) this.editGroup.commonPaths.delete(this.groupPath(pointer) ?? "");
+    }
+  }
+
+  /** Ruta de un valor desde su elemento ("" es el propio elemento), o null si no está en el array seleccionado. */
+  private groupPath(pointer: string): string | null {
+    const prefix = this.editGroup ? `${this.editGroup.pointer}/` : null;
+    if (prefix === null || !pointer.startsWith(prefix)) return null;
+    const itemPath = pointer.slice(prefix.length);
+    const pathStart = itemPath.indexOf("/");
+    return pathStart < 0 ? "" : itemPath.slice(pathStart);
+  }
+
+  /** Punteros que cambian con el de un valor: el suyo o, si es común, el de todos los elementos. */
+  private groupPointers(pointer: string): string[] {
+    const path = this.groupPath(pointer);
+    if (!this.editGroup || !path) return [pointer];
+    const { pointer: arrayPointer, count } = this.editGroup;
+    return Array.from({ length: count }, (_item, index) => `${arrayPointer}/${index}${path}`);
+  }
+
+  /** Guarda un cambio de la edición visual. La aplicación no lo recibe hasta que se aplica. */
+  private changeEditedValue(value: unknown): void {
+    if (!this.isVisualEditing) return;
+    this.editHistory.add(this.editedValue);
+    this.showEditedValue(value);
+  }
+
+  private showEditedValue(value: unknown): void {
+    const previousValue = this.editedValue;
+    this.editedValue = value;
+    this.targetLine = null;
+    this.refreshTree(previousValue);
+    this.checkDraft();
   }
 
   /** Comprueba el JSON con el esquema y prepara los controles de cada línea. */
   private applySchema(): void {
     this.schemaIssues = [];
     this.schemaFields = new Map();
-    if (!this.schemaEvaluator || this.value === undefined) return;
-    const { issues, records } = this.schemaEvaluator.evaluateRoot(this.value);
-    this.schemaIssues = issues;
-    this.schemaFields = buildSchemaFields(this.schemaEvaluator, records, (pointer) =>
-      valueAtPointer(this.value, pointer),
-    );
+    const value = this.shownValue;
+    if (value === undefined || (!this.schemaEvaluator && !this.isVisualEditing)) return;
+    // Sin esquema, cada valor se edita según el tipo que tiene
+    const evaluator = this.schemaEvaluator ?? new JsonSchemaEvaluator(true);
+    const { issues, records } = evaluator.evaluateRoot(value);
+    const valueAt = (pointer: string): unknown => valueAtPointer(value, pointer);
+    this.schemaIssues = [...issues, ...identifierIssues(evaluator, records, valueAt)];
+    this.schemaFields = buildSchemaFields(evaluator, records, valueAt, this.isVisualEditing);
   }
 
   private translateSchemaIssues(): void {
@@ -690,15 +1050,19 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     for (const pointer of [...this.fieldErrors.keys()]) {
       const isSame =
         this.schemaFields.has(pointer) &&
-        jsonEquals(valueAtPointer(previousValue, pointer), valueAtPointer(this.value, pointer));
+        jsonEquals(valueAtPointer(previousValue, pointer), valueAtPointer(this.shownValue, pointer));
       if (!isSame) this.fieldErrors.delete(pointer);
     }
   }
 
   // ---- Acciones propias ----
 
-  /** Acciones de [actions] que se muestran en esa línea (respeta el máximo, `kinds`, `keys` y `showOnRoot`). */
+  /**
+   * Acciones de [actions] que se muestran en esa línea (respeta el máximo, `kinds`, `keys` y `showOnRoot`).
+   * Al editar no hay: podrían cambiar el JSON de la aplicación mientras se edita el del visor.
+   */
   actionsFor(node: JvNode): JvLineAction[] {
+    if (this.editing) return [];
     return this.limitedActions.filter(
       (action) =>
         (action.showOnRoot || node.depth > 0) &&
@@ -713,9 +1077,9 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     this.lineAction.emit({
       action,
       pointer: node.pointer,
-      path: readablePath(this.value, node.pointer),
+      path: readablePath(this.shownValue, node.pointer),
       key: node.name,
-      value: valueAtPointer(this.value, node.pointer),
+      value: valueAtPointer(this.shownValue, node.pointer),
     });
   }
 
@@ -727,14 +1091,14 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
 
   /** Copia el valor del nodo: un texto tal cual; lo demás, como JSON formateado. */
   copyNodeValue(node: JvNode): void {
-    const value = valueAtPointer(this.value, node.pointer);
+    const value = valueAtPointer(this.shownValue, node.pointer);
     const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
     this.copy(node, "value", text);
   }
 
   /** Copia la ruta del nodo: config.columns[0].name */
   copyNodePath(node: JvNode): void {
-    this.copy(node, "path", readablePath(this.value, node.pointer));
+    this.copy(node, "path", readablePath(this.shownValue, node.pointer));
   }
 
   isCopied(node: JvNode, kind: "value" | "path"): boolean {
@@ -778,38 +1142,217 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     }
   }
 
-  /** Pasa a modo edición con el JSON actual formateado. */
-  edit(): void {
+  /** Pasa a modo edición con el JSON actual, en la forma de [editMode] o en la indicada. */
+  edit(mode: JvEditMode = this.editMode): void {
     if (!this.editable || this.editing) return;
-    this.draft = JSON.stringify(this.value ?? null, null, 2);
-    this.checkDraft();
+    this.editedValue = this.value ?? null;
+    this.draftText = new JsonDraft(this.editedText());
+    this.editHistory.clear();
+    this.fieldErrors.clear();
+    this.editedKey = this.selectedKey;
     this.setEditing(true);
-    this.current = 0;
-    this.refreshHighlight();
+    this.showEditMode(mode);
+  }
+
+  /** Cambia entre la edición visual y la de texto sin perder los cambios. No lo hace si hay algún error. */
+  changeEditMode(mode: JvEditMode): void {
+    if (!this.editing || mode === this.currentEditMode || this.draftError) return;
+    if (mode === "visual") {
+      const value: unknown = JSON.parse(this.draft);
+      // Como un cambio más, para poder deshacerlo
+      if (!jsonEqualsInOrder(value, this.editedValue)) this.editHistory.add(this.editedValue);
+      this.editedValue = value;
+    } else if (!jsonEqualsInOrder(JSON.parse(this.draft), this.editedValue)) {
+      // Como un cambio más del texto, para poder deshacerlo
+      const text = this.editedText();
+      const change = textChange(this.draft, text, text.length);
+      const end = change.start + change.removed.length;
+      this.draftText.replace({ start: change.start, end }, change.inserted, { start: change.start, end });
+    }
+    this.showEditMode(mode);
   }
 
   /** Sale del modo edición sin aplicar los cambios. */
   cancelEdit(): void {
-    this.draftIssue = null;
-    this.setEditing(false);
-    if (this.query) this.runSearch(false);
+    if (this.editing) this.leaveEditing();
   }
 
   /** Emite el JSON editado si es válido y vuelve al modo lectura. Devuelve si se aplicó. */
   applyEdit(): boolean {
     this.changeDetector.markForCheck();
+    if (!this.editing) return false;
     this.checkDraft();
-    if (this.draftIssue) return false;
-    this.valueEdit.emit(JSON.parse(this.draft));
-    this.setEditing(false);
+    if (this.draftError) return false;
+    this.emitChange("apply", this.isTextEditing ? JSON.parse(this.draft) : this.editedValue);
+    this.leaveEditing();
     return true;
   }
 
-  onDraftInput(text: string): void {
-    this.draft = text;
+  // ---- Deshacer y rehacer ----
+
+  /** Si hay algo que deshacer: al editar, un cambio sin aplicar; en modo lectura, uno aplicado. */
+  get canUndo(): boolean {
+    return this.editable && (this.isTextEditing ? this.draftText : this.valueHistory).canUndo;
+  }
+
+  /** Si hay algún cambio deshecho que se pueda rehacer. */
+  get canRedo(): boolean {
+    return this.editable && (this.isTextEditing ? this.draftText : this.valueHistory).canRedo;
+  }
+
+  /**
+   * Deshace el último cambio. Al editar, el último sin aplicar; en modo lectura, el último aplicado: emite con
+   * `valueEdit` el JSON que había antes, y se ve cuando la aplicación lo devuelve en [value].
+   */
+  undo(): void {
+    if (this.canUndo) this.stepChange("undo");
+  }
+
+  /** Rehace el último cambio deshecho. En modo lectura emite `valueEdit`, como undo(). */
+  redo(): void {
+    if (this.canRedo) this.stepChange("redo");
+  }
+
+  private get valueHistory(): JsonHistory {
+    return this.editing ? this.editHistory : this.appliedHistory;
+  }
+
+  private stepChange(action: "undo" | "redo"): void {
+    this.changeDetector.markForCheck();
+    if (this.isTextEditing) {
+      this.stepHistory(action === "undo");
+      this.editArea?.focus({ preventScroll: true });
+      return;
+    }
+    const value = action === "undo" ? this.valueHistory.previousValue : this.valueHistory.undoneValue;
+    if (this.editing) {
+      this.editHistory[action](this.editedValue);
+      this.showEditedValue(value);
+    } else {
+      this.emitChange(action, value);
+    }
+  }
+
+  private emitChange(action: JvEmittedChange["action"], value: unknown): void {
+    this.emittedChange = { action, value };
+    this.valueEdit.emit(value);
+  }
+
+  /**
+   * Apunta en el historial los cambios que la aplicación acepta, al llegar en [value]. Si llega otro JSON, el
+   * historial se borra: deshacer no debe pisar lo que ha cambiado la aplicación.
+   */
+  private recordValueChange(previousValue: unknown): void {
+    if (jsonEqualsInOrder(previousValue, this.value)) return;
+    const change = this.emittedChange;
+    this.emittedChange = null;
+    if (!change || !jsonEquals(change.value, this.value)) this.appliedHistory.clear();
+    else if (change.action === "apply") this.appliedHistory.add(previousValue);
+    else this.appliedHistory[change.action](previousValue);
+  }
+
+  /** Ctrl/⌘ + Z deshace y Ctrl/⌘ + Mayús + Z o Ctrl + Y rehace, salvo en una casilla que se está escribiendo. */
+  private onHistoryKeydown(event: KeyboardEvent): void {
+    const key = event.key.toLowerCase();
+    const isRedo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey);
+    const isShortcut = (event.ctrlKey || event.metaKey) && !event.altKey && (key === "z" || isRedo);
+    if (!this.undoable || !isShortcut || event.defaultPrevented || !(isRedo ? this.canRedo : this.canUndo)) return;
+    if ((event.target as HTMLElement).closest(".jv-tools__panel")) return;
+    event.preventDefault();
+    this.stepChange(isRedo ? "redo" : "undo");
+  }
+
+  private editedText(): string {
+    return JSON.stringify(this.editedValue, null, 2);
+  }
+
+  private showEditMode(mode: JvEditMode): void {
+    this.changeDetector.markForCheck();
+    this.drag?.stop();
+    this.currentEditMode = mode;
     this.targetLine = null;
+    if (this.openTool === "line") this.openTool = null;
     this.checkDraft();
-    this.refreshHighlight();
+    if (mode === "visual") {
+      this.refreshTree(this.editedValue);
+    } else {
+      // Con los mismos niveles abiertos que marca la línea de expansión
+      this.draftText.foldFrom(this.expansionLevels > 0 ? this.treeDepth : Infinity);
+      this.current = 0;
+      this.refreshHighlight();
+    }
+  }
+
+  private leaveEditing(): void {
+    this.drag?.stop();
+    this.draftIssue = null;
+    this.draftSchemaIssue = null;
+    this.fieldErrors.clear();
+    this.setEditing(false);
+    this.refreshTree(this.value);
+  }
+
+  /** Sustituye el texto en edición completo. */
+  onDraftInput(text: string): void {
+    const nextText = text.replace(/\r\n?/g, "\n");
+    const change = textChange(this.draft, nextText, nextText.length);
+    const range = { start: change.start, end: change.start + change.removed.length };
+    const caret = this.draftText.replace(range, change.inserted, this.draftSelection());
+    this.refreshDraft({ start: caret, end: caret });
+  }
+
+  /** Antes de cada cambio del área se guarda la selección. Deshacer y repetir usan el historial del visor. */
+  onAreaBeforeInput(event: InputEvent): void {
+    this.selectionBeforeInput = this.draftSelection();
+    if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return;
+    event.preventDefault();
+    this.stepHistory(event.inputType === "historyUndo");
+  }
+
+  /** Se ha escrito, pegado o borrado en el área de texto. */
+  onAreaInput(area: HTMLTextAreaElement): void {
+    const wholeText = { start: 0, end: this.draft.length };
+    const selectionBefore = this.selectionBeforeInput ?? wholeText;
+    this.selectionBeforeInput = null;
+    const caret = this.draftText.changeVisible(area.value, area.selectionEnd, selectionBefore);
+    this.refreshDraft({ start: caret, end: caret });
+  }
+
+  /** Copia o corta el texto completo de los bloques contraídos, no los «…» que se ven. */
+  onAreaCopy(event: ClipboardEvent): void {
+    const range = this.draftSelection();
+    if (range.start === range.end || !event.clipboardData) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", this.draft.slice(range.start, range.end));
+    if (event.type === "cut") this.replaceDraft(range, "");
+  }
+
+  /** Al arrastrar texto seleccionado también se lleva lo contraído. */
+  onAreaDragStart(event: DragEvent): void {
+    const { start, end } = this.draftSelection();
+    if (start < end) event.dataTransfer?.setData("text/plain", this.draft.slice(start, end));
+  }
+
+  /** Al pulsar en el «…» de un bloque contraído, se expande. */
+  onAreaClick(event: MouseEvent): void {
+    const { start, end } = this.draftSelection();
+    if (start !== end) return;
+    const placeholders = Array.from(this.host.nativeElement.querySelectorAll(".jv-edit__fold"));
+    const foldIndex = placeholders.findIndex((placeholder) => {
+      const { left, right, top, bottom } = placeholder.getBoundingClientRect();
+      return event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom;
+    });
+    if (foldIndex >= 0) this.toggleDraftBlock(this.draftText.visibleFolds[foldIndex]);
+  }
+
+  /** Contrae o expande un bloque del texto en edición. */
+  toggleDraftBlock(block: JvTextRange): void {
+    this.changeFolds(() => this.draftText.toggle(block));
+    this.editArea?.focus({ preventScroll: true });
+  }
+
+  trackDraftLine(_index: number, draftLine: JvDraftLine): number {
+    return draftLine.line;
   }
 
   /** El texto coloreado se mueve con el área de texto al desplazarla. */
@@ -818,9 +1361,16 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     highlight.scrollLeft = area.scrollLeft;
   }
 
-  /** Atajos: Cmd/Ctrl + Enter aplica, Esc cancela y Tab inserta 2 espacios. */
+  /**
+   * Atajos: Cmd/Ctrl + Enter aplica, Esc cancela, Tab inserta 2 espacios, Cmd/Ctrl + Z deshace y
+   * Cmd/Ctrl + Mayús + Z o Ctrl + Y repite. Para contraer y expandir, los de VS Code (foldShortcut).
+   */
   onDraftKeydown(event: KeyboardEvent): void {
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    const key = event.key.toLowerCase();
+    const isCommand = (event.ctrlKey || event.metaKey) && !event.altKey;
+    const isRedo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey);
+    const foldShortcut = this.foldShortcut(event);
+    if (isCommand && event.key === "Enter") {
       event.preventDefault();
       this.applyEdit();
     } else if (event.key === "Escape") {
@@ -828,21 +1378,101 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
       this.cancelEdit();
     } else if (event.key === "Tab") {
       event.preventDefault();
-      const area = event.target as HTMLTextAreaElement;
-      const { selectionStart: start, selectionEnd: end } = area;
-      area.setRangeText("  ", start, end, "end");
-      this.onDraftInput(area.value);
+      this.replaceDraft(this.draftSelection(), "  ");
+    } else if (isCommand && (key === "z" || isRedo)) {
+      event.preventDefault();
+      this.stepHistory(!isRedo);
+    } else if (foldShortcut) {
+      event.preventDefault();
+      const { start } = this.draftSelection();
+      this.changeFolds(() =>
+        foldShortcut === "fold" ? this.draftText.foldAt(start) : this.draftText.unfoldAt(start),
+      );
     }
   }
 
-  /** Filas del área de texto: tantas como líneas tenga el JSON (mínimo 10). */
-  /** 1, 2, 3… una por cada línea del texto en edición. */
-  get draftLineNumbers(): number[] {
-    const count = this.draft.split('\n').length;
-    if (this.lineNumbersCache.length !== count) {
-      this.lineNumbersCache = Array.from({ length: count }, (_, i) => i + 1);
-    }
-    return this.lineNumbersCache;
+  /**
+   * Ctrl + Mayús + [ contrae y Ctrl + Mayús + ] expande; en Mac, ⌥⌘[ y ⌥⌘]. Cuenta el sitio de la tecla y no su
+   * letra, porque en un teclado español los corchetes están en otras.
+   */
+  private foldShortcut(event: KeyboardEvent): "fold" | "unfold" | null {
+    const hasModifiers =
+      (event.ctrlKey && event.shiftKey && !event.altKey) || (event.metaKey && event.altKey && !event.shiftKey);
+    if (!hasModifiers) return null;
+    return event.code === "BracketLeft" ? "fold" : event.code === "BracketRight" ? "unfold" : null;
+  }
+
+  private get editArea(): HTMLTextAreaElement | null {
+    return this.host.nativeElement.querySelector<HTMLTextAreaElement>(".jv-edit__area");
+  }
+
+  /** Selección del área, en posiciones del texto completo. */
+  private draftSelection(): JvTextRange {
+    const area = this.editArea;
+    if (!area) return { start: 0, end: 0 };
+    return { start: this.draftText.toFull(area.selectionStart), end: this.draftText.toFull(area.selectionEnd) };
+  }
+
+  /** Selecciona un tramo del texto completo en el área. */
+  private selectDraft({ start, end }: JvTextRange): void {
+    this.editArea?.setSelectionRange(this.draftText.toVisible(start), this.draftText.toVisible(end));
+  }
+
+  private replaceDraft(range: JvTextRange, inserted: string): void {
+    const caret = this.draftText.replace(range, inserted, this.draftSelection());
+    this.refreshDraft({ start: caret, end: caret });
+  }
+
+  private stepHistory(isUndo: boolean): void {
+    const selection = isUndo ? this.draftText.undo() : this.draftText.redo();
+    if (!selection) return;
+    this.refreshDraft(selection);
+    this.scrollToCaret = true;
+  }
+
+  /** Tras cambiar el texto: lo comprueba, lo colorea y actualiza el área. */
+  private refreshDraft(selection: JvTextRange): void {
+    this.targetLine = null;
+    this.checkDraft();
+    this.refreshHighlight();
+    this.writeArea(selection);
+  }
+
+  /** Contrae o expande bloques del texto en edición sin perder la selección. */
+  private changeFolds(change: () => void): void {
+    const selection = this.draftSelection();
+    change();
+    this.draftSegments = this.draftText.visibleSegments(this.fullSegments);
+    this.writeArea(selection);
+  }
+
+  /** Pone en el área el texto que se ve. Si ya lo tiene, no la toca: así no se corta lo que se está escribiendo. */
+  private writeArea(selection: JvTextRange): void {
+    const area = this.editArea;
+    if (!area || area.value === this.visibleDraft) return;
+    area.value = this.visibleDraft;
+    this.selectDraft(selection);
+  }
+
+  /** Desplaza hasta la línea del cursor del texto en edición. */
+  private revealCaret(): void {
+    const row = this.draftText.rowOfOffset(this.draftSelection().end);
+    this.host.nativeElement.querySelectorAll(".jv-edit__row")[row]?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** Fila en la que se ve `targetLine`. */
+  get targetRow(): number | null {
+    return this.targetLine === null ? null : this.draftText.rowOfLine(this.targetLine);
+  }
+
+  /** Fila del aviso del esquema; si está contraída, la de su bloque. */
+  get draftWarningRow(): number | null {
+    return this.draftWarningLine === null ? null : this.draftText.rowOfLine(this.draftWarningLine);
+  }
+
+  /** Fila del error; si está contraída, la de su bloque. */
+  get draftErrorRow(): number | null {
+    return this.draftErrorLine === null ? null : this.draftText.rowOfLine(this.draftErrorLine);
   }
 
   /** Línea del aviso del esquema, para marcarla. */
@@ -855,14 +1485,15 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     return this.draftIssue?.line ?? null;
   }
 
+  /** Filas del área de texto: tantas como líneas se vean (mínimo 10). */
   get draftRows(): number {
-    return Math.max(10, this.draft.split("\n").length + 1);
+    return Math.max(10, this.draftLines.length + 1);
   }
 
   isExpanded(node: JvNode): boolean {
     // Mientras se busca, los bloques con resultados dentro se ven abiertos
     if (this.revealed.has(node.pointer)) return true;
-    return this.overrides.get(node.pointer) ?? node.depth < this.defaultDepth;
+    return this.overrides.get(node.pointer) ?? node.depth < this.treeDepth;
   }
 
   toggle(node: JvNode): void {
@@ -871,19 +1502,53 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     this.overrides.set(node.pointer, !open);
   }
 
-  expandAll(): void {
-    this.changeDetector.markForCheck();
-    this.forEachContainer((node) => this.overrides.set(node.pointer, true));
+  /** Niveles abiertos, sin contar lo que se abre o se cierra a mano. */
+  private get treeDepth(): number {
+    return this.openDepth ?? this.defaultDepth;
   }
 
+  /** Último paso de la línea de expansión, detrás de los niveles: todo expandido. */
+  get allLevelsStep(): number {
+    return this.expansionLevels + 1;
+  }
+
+  /** Paso en el que está la línea de expansión. */
+  get expandedLevel(): number {
+    return Math.max(0, Math.min(this.treeDepth, this.allLevelsStep));
+  }
+
+  /** Lo que se ve en el círculo: el nivel o, en el último paso, la inicial de «Todo». */
+  get expandedLevelLabel(): string {
+    return this.expandedLevel === this.allLevelsStep ? (this.t.allLevels ?? "").charAt(0) : String(this.expandedLevel);
+  }
+
+  /** Mueve la línea de expansión: 0 contrae todo y pasar del último nivel lo expande todo. */
+  setExpandedLevel(level: number): void {
+    this.openLevels(level >= this.allLevelsStep ? Infinity : level);
+  }
+
+  /** Abre todos los bloques, en lectura o en edición. */
+  expandAll(): void {
+    this.openLevels(Infinity);
+  }
+
+  /** Cierra todos los bloques menos la raíz, en lectura o en edición. */
   collapseAll(): void {
+    this.openLevels(1);
+  }
+
+  /** Abre los primeros niveles y cierra los demás, también lo que se había abierto o cerrado a mano. */
+  private openLevels(depth: number): void {
     this.changeDetector.markForCheck();
-    this.forEachContainer((node) =>
-      this.overrides.set(node.pointer, node.depth === 0),
-    );
+    this.openDepth = depth;
+    this.overrides.clear();
+    this.revealed.clear();
+    if (this.isTextEditing) this.changeFolds(() => this.draftText.foldFrom(depth));
   }
 
   isSelected(node: JvNode): boolean {
+    // Al editar también se marca un valor simple: los botones de ordenar cuentan con su nivel
+    if (this.isVisualEditing) return node.depth > 0 && node.pointer === this.editedKey;
     return node.kind !== "primitive" && node.pointer === this.selectedKey;
   }
 
@@ -918,25 +1583,6 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
     this.overrides.set(key, true);
   }
 
-  /**
-   * Ejecuta `fn` con cada bloque plegable del visor (objetos y arrays),
-   * empezando por la raíz. Lo usan expandAll() y collapseAll().
-   */
-  private forEachContainer(fn: (node: JvNode) => void): void {
-    /**
-     * Recorre recursivamente el árbol del visor, a cualquier profundidad:
-     * - Valor simple (texto, número…) o nodo nulo → no hace nada.
-     * - Objeto o array → llama a `fn` con él y después baja a cada hijo.
-     * El orden es "primero el padre, luego los hijos".
-     */
-    const visitContainersRecursively = (node: JvNode | null): void => {
-      if (!node || node.kind === "primitive") return;
-      fn(node);
-      node.children.forEach(visitContainersRecursively);
-    };
-    visitContainersRecursively(this.root);
-  }
-
   private setEditing(editing: boolean): void {
     this.editing = editing;
     this.changeDetector.markForCheck();
@@ -946,19 +1592,22 @@ export class JsonViewerComponent implements OnChanges, AfterViewChecked {
   }
 
   /**
-   * Comprueba el texto en edición: primero la sintaxis y, si es JSON válido, que no tenga claves repetidas.
+   * Comprueba lo que se está editando. En el texto, primero la sintaxis y, si es JSON válido, que no tenga claves repetidas.
    * Sin esos errores, avisa de lo que no cumple el esquema.
    */
   private checkDraft(): void {
-    this.draftIssue = jsonSyntaxIssue(this.draft, this.t) ?? duplicateKeysIssue(this.draft, this.t);
-    this.draftSchemaIssue = this.draftIssue ? null : this.schemaDraftIssue(this.draft);
+    const text = this.isVisualEditing ? this.editedText() : this.draft;
+    this.draftIssue = this.isVisualEditing ? null : jsonSyntaxIssue(text, this.t) ?? duplicateKeysIssue(text, this.t);
+    this.draftSchemaIssue = this.draftIssue ? null : this.schemaDraftIssue(text);
   }
 
   /** Primer error del esquema en un texto JSON válido. */
   private schemaDraftIssue(text: string): JvTextError | null {
     if (!this.schemaEvaluator) return null;
     const value: unknown = JSON.parse(text);
-    const { issues } = this.schemaEvaluator.evaluateRoot(value);
+    const evaluation = this.schemaEvaluator.evaluateRoot(value);
+    const repeated = identifierIssues(this.schemaEvaluator, evaluation.records, (pointer) => valueAtPointer(value, pointer));
+    const issues = [...evaluation.issues, ...repeated];
     if (!issues.length) return null;
     const locations = pointerLocations(text);
     const located = issues

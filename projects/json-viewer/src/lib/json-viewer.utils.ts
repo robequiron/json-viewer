@@ -1,3 +1,4 @@
+import { JvSortDirection } from './models/property-move.model';
 import { JV_TEXTS_ES, jvFormat } from './json-viewer.i18n';
 import { DuplicateKey, DuplicateKeyLevel, JvTextError, JvTextLevel, JvTextLocation } from './models/json-check.model';
 import { JvNode } from './models/node.model';
@@ -273,6 +274,12 @@ export function pointerSegments(pointer: string): string[] {
     .map(segment => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
 }
 
+/** Puntero del bloque que contiene a otro, o null si es la raíz. */
+export function parentPointer(pointer: string): string | null {
+  const end = pointer.lastIndexOf('/');
+  return end < 0 ? null : pointer.slice(0, end);
+}
+
 /** Valor del JSON en un puntero ("#" es la raíz). */
 export function valueAtPointer(value: unknown, pointer: string): unknown {
   let current = value;
@@ -406,6 +413,35 @@ export function jsonEquals(first: unknown, second: unknown): boolean {
   );
 }
 
+/** Si dos valores JSON son iguales también en el orden de las propiedades. */
+export function jsonEqualsInOrder(first: unknown, second: unknown): boolean {
+  return first === second || JSON.stringify(first) === JSON.stringify(second);
+}
+
+/**
+ * Si es un número entero, como "0" o "12". JavaScript pone siempre esas claves las primeras de su objeto y de
+ * menor a mayor, así que no se pueden cambiar de sitio.
+ */
+export function isIntegerKey(key: string): boolean {
+  return /^(0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1;
+}
+
+/** Copia de un objeto con una propiedad en otra posición (desde 0). */
+export function moveProperty(object: Record<string, unknown>, key: string, position: number): Record<string, unknown> {
+  const entries = Object.entries(object);
+  const moved = entries.filter(([name]) => name === key);
+  const others = entries.filter(([name]) => name !== key);
+  return Object.fromEntries([...others.slice(0, position), ...moved, ...others.slice(position)]);
+}
+
+/** Copia de un objeto con sus propiedades por orden alfabético, sin distinguir mayúsculas ni acentos. */
+export function sortProperties(object: Record<string, unknown>, direction: JvSortDirection): Record<string, unknown> {
+  const sign = direction === 'asc' ? 1 : -1;
+  const compare = ([first]: [string, unknown], [second]: [string, unknown]): number =>
+    sign * first.localeCompare(second, undefined, { sensitivity: 'base', numeric: true });
+  return Object.fromEntries(Object.entries(object).sort(compare));
+}
+
 /**
  * Copia del JSON con lo que hay en un puntero cambiado por `change`. Solo se copian los bloques del
  * camino; el JSON original no se modifica.
@@ -421,6 +457,25 @@ export function changeAtPointer(value: unknown, pointer: string, change: (curren
     return { ...container, [segment]: changeFrom(container[segment], rest) };
   };
   return changeFrom(value, pointerSegments(pointer));
+}
+
+/**
+ * Rutas de las propiedades que tienen todos los objetos, con el mismo tipo de valor en todos (null vale con
+ * cualquiera). De un objeto común, también las que tengan en común los suyos. Los arrays no cuentan.
+ */
+export function commonPropertyPaths(items: Record<string, unknown>[], parentPath = ''): string[] {
+  const [firstItem] = items;
+  const typeOf = (value: unknown): string => (Array.isArray(value) ? 'array' : typeof value);
+  return Object.keys(firstItem ?? {}).flatMap((key) => {
+    if (!items.every((item) => Object.prototype.hasOwnProperty.call(item, key))) return [];
+    const values = items.map((item) => item[key]);
+    const types = new Set(values.filter((value) => value !== null).map(typeOf));
+    if (types.size > 1 || types.has('array')) return [];
+    const path = `${parentPath}/${escapeSegment(key)}`;
+    if (!types.has('object')) return [path];
+    if (values.includes(null)) return [];
+    return [path, ...commonPropertyPaths(values as Record<string, unknown>[], path)];
+  });
 }
 
 /** Color CSS como #rrggbb y su opacidad en hexadecimal ("" si es opaco), o null si no es un color. */

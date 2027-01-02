@@ -1,5 +1,5 @@
 import { JsonSchemaEvaluator } from './json-schema.evaluator';
-import { buildSchemaFields, newArrayItem } from './json-schema.fields';
+import { buildSchemaFields, identifierIssues, newArrayItem } from './json-schema.fields';
 import { changeAtPointer, jsonEquals, parseCssColor, pointerLocations, valueAtPointer } from './json-viewer.utils';
 import { JvSchemaField } from './models/schema-field.model';
 import { JvSchema } from './models/schema.model';
@@ -18,6 +18,29 @@ describe('json-schema', () => {
   function newItem(schema: JvSchema, items: unknown[] = []): unknown {
     return newArrayItem(new JsonSchemaEvaluator(schema), [schema], items);
   }
+
+  describe('identificadores', () => {
+    const coach: JvSchema = { properties: { id: { $ref: '#/$defs/id' } } };
+    const schema: JvSchema = {
+      $defs: { id: { type: 'integer', 'x-identifier': true }, coach },
+      properties: { id: { $ref: '#/$defs/id' }, trains: { items: { properties: { coaches: { items: { $ref: '#/$defs/coach' } } } } } },
+    };
+
+    function repeated(value: unknown): string[] {
+      const evaluator = new JsonSchemaEvaluator(schema);
+      const { records } = evaluator.evaluateRoot(value);
+      return identifierIssues(evaluator, records, (pointer) => valueAtPointer(value, pointer)).map((issue) => issue.pointer);
+    }
+
+    it('avisa de los que se repiten en el mismo array, no en otros', () => {
+      const trains = [{ coaches: [{ id: 1 }, { id: 2 }, { id: 1 }] }, { coaches: [{ id: 2 }, { id: null }, { id: null }, {}] }];
+      expect(repeated({ id: 1, trains })).toEqual(['#/trains/0/coaches/0/id', '#/trains/0/coaches/2/id']);
+    });
+
+    it('distingue 1 de "1"', () => {
+      expect(repeated({ trains: [{ coaches: [{ id: 1 }, { id: '1' }] }] })).toEqual([]);
+    });
+  });
 
   describe('comprobación', () => {
     it('da el puntero de cada error', () => {

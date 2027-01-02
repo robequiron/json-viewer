@@ -18,6 +18,11 @@ export interface JvSchemaObject {
   default?: unknown;
   /** Si es true, el valor no se puede cambiar desde su línea (tampoco lo que contiene). */
   readOnly?: boolean;
+  /**
+   * Palabra clave del visor, que no es del estándar: el valor identifica al elemento de un array que lo contiene.
+   * Avisa si se repite entre los elementos y no se puede cambiar en todos a la vez.
+   */
+  'x-identifier'?: boolean;
   /** Solo se usa `color`: el valor es un color CSS y se elige con un selector. */
   format?: string;
   type?: string | string[];

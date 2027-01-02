@@ -3,7 +3,7 @@
 Visor de JSON para Angular 15 a 22, sin dependencias: plegado por bloques, resaltado de
 sintaxis, números de línea, selección de claves, marcas de error y modo edición
 opcional con detección de errores de sintaxis y de claves repetidas. Con un esquema JSON Schema
-2020-12, marca los errores y cambia cada valor desde su línea. Textos en
+2020-12, marca los errores y decide el control con el que se edita cada valor. Textos en
 español e inglés, y traducible a cualquier idioma con un fichero JSON.
 
 ## Instalación
@@ -43,8 +43,6 @@ Con selección, errores y edición:
   (valueEdit)="config = $event"></jv-json-viewer>
 
 <button (click)="viewer.edit()">Editar</button>
-<button (click)="viewer.expandAll()">Expandir todo</button>
-<button (click)="viewer.collapseAll()">Contraer todo</button>
 ```
 
 Las claves usan el formato JSON Pointer con `#` delante: `#` es la raíz y
@@ -55,12 +53,17 @@ Las claves usan el formato JSON Pointer con `#` delante: `#` es la raíz y
 | Input | Tipo | Por defecto | Qué hace |
 | --- | --- | --- | --- |
 | `value` | `unknown` | — | JSON que se muestra |
-| `schema` | `JvSchema \| null` | — | Esquema JSON Schema 2020-12: marca los errores y, con `editable`, pone un control en cada valor ([más abajo](#esquema-schema)) |
+| `schema` | `JvSchema \| null` | — | Esquema JSON Schema 2020-12: marca los errores y, al editar, decide el control de cada valor ([más abajo](#esquema-schema)) |
 | `selectedKey` | `string \| null` | `null` | Bloque resaltado; se despliega su camino y se desplaza hasta él |
 | `errorPointers` | `Set<string>` | vacío | Claves marcadas con error |
-| `defaultDepth` | `number` | `2` | Niveles desplegados al empezar (0 = solo la raíz) |
+| `defaultDepth` | `number` | `2` | Niveles desplegados al empezar (0 = todo contraído) |
+| `expansionLevels` | `number` | `5` | Niveles de la línea de expansión, arriba a la izquierda ([más abajo](#línea-de-expansión)). Con `0` no se muestra |
 | `showLineNumbers` | `boolean` | `true` | Números de línea, en lectura y en edición |
-| `editable` | `boolean` | `false` | Permite pasar a modo edición con `edit()` y, con `schema`, cambiar los valores desde su línea |
+| `editable` | `boolean` | `false` | Permite pasar a [modo edición](#modo-edición) con `edit()`. Fuera de él, no se puede cambiar nada |
+| `undoable` | `boolean` | `true` | Con `editable`, botones de [deshacer y rehacer](#deshacer-y-rehacer) |
+| `reorderable` | `boolean` | `true` | En la edición visual, [arrastrar una propiedad](#mover-y-ordenar-propiedades) a otra posición de su nivel |
+| `sortable` | `boolean` | `true` | En la edición visual, botones para [ordenar alfabéticamente](#mover-y-ordenar-propiedades) un nivel |
+| `editMode` | `'visual' \| 'text'` | `'visual'` | Cómo se empieza a editar |
 | `searchable` | `boolean` | `true` | Buscador de claves y valores, con el botón de la lupa ([más abajo](#buscador)) |
 | `lineNavigation` | `boolean` | `true` | Ir a una línea por su número con **Ctrl/⌘ + G** o con el botón de arriba a la derecha ([más abajo](#ir-a-una-línea)) |
 | `copyable` | `boolean` | `true` | Botones de copiar en cada línea, al pasar el ratón (activa o quita los dos) |
@@ -76,16 +79,24 @@ Las claves usan el formato JSON Pointer con `#` delante: `#` es la raíz y
 | Output | Valor | Cuándo |
 | --- | --- | --- |
 | `keySelect` | `string` | Al pulsar una clave: su puntero (`#/config/columns`) |
-| `valueEdit` | `unknown` | Al aplicar un JSON editado y válido, o al cambiar un valor desde su línea: siempre el JSON completo |
+| `valueEdit` | `unknown` | Al aplicar un JSON editado y válido, y al deshacer o rehacer uno aplicado: siempre el JSON completo |
 | `editingChange` | `boolean` | Al entrar (`true`) o salir (`false`) del modo edición |
 | `copied` | `JvCopyEvent` | Tras copiar: `{ pointer, kind: 'value' \| 'path', text }` |
 | `lineAction` | `JvLineActionEvent` | Al pulsar una acción propia: `{ action, pointer, path, key, value }` |
 
 ### Métodos
 
-`edit()`, `cancelEdit()`, `applyEdit()`, `expandAll()`, `collapseAll()`, `search(texto)`,
+`edit()` (o `edit('text')`), `changeEditMode('visual' | 'text')`, `cancelEdit()`, `applyEdit()`,
+`undo()`, `redo()` (con `canUndo` y `canRedo`), `moveKey('#/config/title', 0)`, `sortLevel('asc' | 'desc')`,
+`setExpandedLevel(nivel)`, `expandAll()`, `collapseAll()` (deja abierta la raíz), `search(texto)`,
 `goToMatch(1 | -1)`, `goToLine(numero)`, `openSearch()`,
 `openLineRequest()`, `closeTool()`.
+
+### Línea de expansión
+
+Arriba a la izquierda, un círculo que se arrastra (o se mueve con las flechas del teclado) marca los niveles abiertos.
+En **0** se contrae todo, cada paso abre un nivel más y, tras el último nivel, **T** lo expande todo. Con
+`[expansionLevels]="3"`, los pasos son 0, 1, 2, 3 y T. Empieza en `[defaultDepth]`. También funciona al editar.
 
 ### Buscador
 
@@ -101,8 +112,8 @@ resultados se recalculan.
 ### Ir a una línea
 
 **Ctrl + G** o **⌘ + G**, en lectura y en edición, pide un número de línea. **Enter** va a ella y la resalta, y
-**Esc** cierra. En lectura se abren los bloques plegados que la contienen; en edición, el cursor queda al principio de
-la línea. Un número mayor que el de la última línea va a la última.
+**Esc** cierra. Se abren los bloques plegados que la contienen y, en edición, el cursor queda al principio de la
+línea. Un número mayor que el de la última línea va a la última.
 
 En los navegadores ese atajo es «buscar siguiente», así que el visor solo lo usa cuando el foco está dentro de él (por
 ejemplo, tras pulsar en el JSON); en el resto de la página sigue siendo el del navegador. También se puede usar el
@@ -161,7 +172,7 @@ onLineAction(event: JvLineActionEvent): void {
 | `keys` | Solo en las propiedades con esos nombres (distingue mayúsculas). Sin indicar, en todas. Ej.: `['visible']` |
 | `showOnRoot` | `true` para mostrarla también en la primera línea (la raíz). Por defecto no |
 
-Las acciones se muestran aunque `[copyable]` esté a `false`.
+Las acciones se muestran aunque `[copyable]` esté a `false`, y se ocultan al editar.
 
 ## Esquema (`schema`)
 
@@ -188,7 +199,7 @@ schema: JvSchema = {
 ```
 
 Los valores que no cumplen el esquema se marcan como error, y al pasar el ratón por su línea se ve el motivo.
-Con `[editable]="true"`, además, cada valor se cambia desde su línea:
+En la [edición visual](#modo-edición), el esquema decide el control de cada valor:
 
 | En el esquema | Control |
 | --- | --- |
@@ -199,16 +210,19 @@ Con `[editable]="true"`, además, cada valor se cambia desde su línea:
 | `type: 'string'` | Campo de texto (si el texto no tiene saltos de línea) |
 | `type: 'array'` con `items` o `prefixItems` | Botones de añadir y quitar elementos, al pasar el ratón; respetan `minItems` y `maxItems` |
 
-- Cada cambio emite `valueEdit` con el JSON completo ya cambiado. El visor no modifica `value`: el cambio se ve
-  cuando la aplicación le pasa el JSON nuevo.
-- Un número o un texto que no cumple el esquema no se guarda: el motivo aparece al lado. **Enter** guarda y
-  **Esc** deshace.
+- Un número o un texto que no cumple el esquema no se guarda: el motivo aparece al lado, y no se puede aplicar hasta
+  corregirlo.
+- Un valor del que el esquema no dice nada se edita según el tipo que tiene.
 - Un elemento nuevo se crea con su `default` o, si no tiene, con su primer valor posible o con sus propiedades
   obligatorias vacías.
 - `readOnly: true` quita los controles de un valor y de todo lo que contiene.
-- El modo edición (`edit()`) avisa de lo que no cumple el esquema y marca su línea, pero deja aplicarlo.
+- La edición como texto avisa de lo que no cumple el esquema y marca su línea, pero deja aplicarlo.
 - Los `$ref` tienen que apuntar dentro del propio esquema (`#/$defs/…`, `$anchor` o `$id`): el visor no descarga
   nada. Si uno no se encuentra, avisa en la consola y esa parte no se comprueba.
+- `"x-identifier": true` marca un campo como identificador de los elementos de un array, como `numero` en
+  `{ "numero": { "type": "integer", "x-identifier": true } }`. El visor avisa si se repite entre los elementos, pero
+  deja aplicarlo, y no lo cambia al [editar todos a la vez](#editar-a-la-vez-los-elementos-de-un-array). JSON Schema no
+  tiene una palabra para esto: es propia del visor, y otros validadores la suelen ignorar.
 - `format` no se comprueba (en 2020-12 es informativo). `color` no es un formato del estándar: lo usa el visor, y
   admite cualquier color CSS. Los vocabularios propios (`$vocabulary`) no se tienen en cuenta.
 
@@ -242,9 +256,88 @@ onRegionSelect(region: JvRegion): void {
 
 Colores: `--jv-color-region` (fondo) y `--jv-color-region-border` (raya y borde de la etiqueta).
 
-En modo edición: **Ctrl/⌘ + Enter** aplica, **Esc** cancela y **Tab** inserta dos espacios.
+## Modo edición
+
+Con `[editable]="true"`, `edit()` empieza la edición. Hasta entonces el visor es de solo lectura. Abajo se elige entre
+dos formas de editar, que comparten los cambios:
+
+- **Visual**: cada valor tiene su control en la propia línea (texto, número, casilla, lista o color), y los elementos de
+  un array se pueden quitar. Funciona sin `[schema]`; con él hay además listas, colores, límites y elementos nuevos.
+- **Texto**: el JSON completo, para añadir, renombrar o quitar propiedades.
+
+La aplicación recibe los cambios en `valueEdit` al pulsar **Aplicar**; **Cancelar** los descarta. El visor no modifica
+`value`, y un `value` nuevo no cambia lo que se está editando. **Ctrl/⌘ + Enter** aplica y **Esc** cancela; en un campo
+con cambios, **Enter** los guarda y **Esc** los deshace.
+
+### Deshacer y rehacer
+
+Con `[editable]="true"`, a la izquierda de la lupa hay dos botones, que se atenúan si no hay nada que deshacer o rehacer.
+También con **Ctrl/⌘ + Z** y **Ctrl/⌘ + Mayús + Z** (o **Ctrl + Y**), con el foco en el visor.
+
+- **Al editar**, deshacen uno a uno los cambios sin aplicar.
+- **En modo lectura**, deshacen uno a uno los cambios aplicados. El visor no modifica `value`: emite `valueEdit` con el
+  JSON de antes, igual que al aplicar, y la aplicación lo guarda y lo devuelve en `[value]`.
+
+El historial empieza de nuevo si la aplicación pone en `[value]` un JSON distinto del que emitió el visor (otro
+documento, o el mismo con algún dato cambiado al guardarlo), para no deshacer lo que ha cambiado ella.
+Con `[undoable]="false"` se quitan los botones y los atajos.
+
+### Mover y ordenar propiedades
+
+Solo en la edición visual:
+
+- **Arrastrar**: una propiedad se coge por su clave o por el asa que sale a su izquierda, y se suelta en otra posición
+  de su mismo objeto. **Esc** la deja donde estaba. Con el foco en el asa, las flechas **↑** y **↓** la mueven. Se
+  quita con `[reorderable]="false"`.
+- **Ordenar**: los dos botones de la barra de arriba ordenan de la A a la Z o de la Z a la A el nivel de la propiedad
+  seleccionada, es decir, ella y las que están a su lado, sin tocar lo que hay dentro de cada una. Sin ninguna
+  seleccionada se ordena la raíz. Se quitan con `[sortable]="false"`.
+
+Los dos cambios se pueden deshacer, y la aplicación los recibe al aplicar. Los elementos de un array no se mueven ni se
+ordenan y, con un array de objetos seleccionado, las propiedades de sus elementos tampoco se arrastran.
+
+Las claves que son un número entero (`"1"`, `"20"`) no se pueden mover: JavaScript las pone siempre las primeras de su
+objeto y de menor a mayor.
+
+### Editar a la vez los elementos de un array
+
+En la edición visual, al pulsar la clave de un array de dos objetos o más solo se pueden cambiar las propiedades que
+tienen **todos** sus elementos, con el mismo tipo de valor. El cambio se hace en todos a la vez. Las demás quedan en
+gris y desactivadas, igual que los identificadores (`x-identifier`). Se vuelve a editar cada elemento por separado al pulsar otra vez la misma clave, o cualquier otra.
+También ocurre si `[selectedKey]` es el puntero de ese array.
+
+### Edición como texto
+
+**Tab** inserta dos espacios.
+**Ctrl/⌘ + Z** deshace y **Ctrl/⌘ + Mayús + Z** (o **Ctrl + Y**) repite.
 No se puede aplicar un JSON con errores de sintaxis ni con claves repetidas; la línea
 del error se marca en rojo. Si no cumple `[schema]`, solo avisa.
+
+### Contraer bloques al editar
+
+Cada línea que abre un objeto o un array de varias líneas tiene una flecha junto a su número. Al pulsarla, el bloque
+se queda en `{…}` o `[…]`; se expande con la flecha o pulsando en el `…`. También funcionan `expandAll()` y
+`collapseAll()`, y los atajos de VS Code, que actúan en el bloque del cursor:
+
+| | Windows y Linux | Mac |
+| --- | --- | --- |
+| Contraer | **Ctrl + Mayús + [** | **⌥ ⌘ [** |
+| Expandir | **Ctrl + Mayús + ]** | **⌥ ⌘ ]** |
+
+Los atajos usan el sitio de esas teclas en un teclado inglés: en uno español, las dos a la derecha de la **P**.
+
+Lo contraído sigue en el JSON: se comprueba, se aplica, se copia y se corta completo. Buscar e ir a una línea expanden
+el bloque que las oculta. Al borrar con el cursor junto a un `…`, el bloque se expande en lugar de borrarse; para
+borrarlo, selecciónalo. Al empezar están abiertos los niveles que marca la línea de expansión.
+
+### Cambios desde la versión 1.5
+
+- Con `editable` y `schema`, los controles ya no aparecen en modo lectura: hay que llamar a `edit()`.
+- `valueEdit` se emite una vez, al aplicar, y no con cada valor.
+- `edit()` abre la edición visual. Para abrir el texto, como antes: `[editMode]="'text'"`.
+- Con `editable` aparecen los botones de deshacer y rehacer. Para quitarlos: `[undoable]="false"`.
+- En la edición visual se pueden arrastrar y ordenar las propiedades. Para quitarlo: `[reorderable]="false"` y `[sortable]="false"`.
+- La línea de expansión aparece por defecto. Para quitarla: `[expansionLevels]="0"`.
 
 ## Traducciones
 
@@ -282,7 +375,7 @@ Los textos están en ficheros JSON, uno por idioma, en `i18n/` dentro del paquet
 - `es.json` tiene además los textos de `[schema]`: `chooseValue`, `chooseColor`, `addItem`, `removeItem`,
   `invalidSchema` y los errores, que empiezan por `schema` (`schemaType`, `schemaRequired`…). Son opcionales: los
   que falten en una traducción salen en español.
-- También son opcionales los de ir a una línea: `goToLine`, `lineRange` y `go`, y el de cerrar: `close`.
+- También son opcionales `expandedLevels` y `allLevels` (su inicial es la «T» de la línea de expansión), `editMode`, `visualMode`, `textMode`, `groupEditing`, `groupLocked` e `identifierLocked`, los de mover y ordenar (`moveProperty`, `sortAscending` y `sortDescending`), los de deshacer (`undo` y `redo`) y los de ir a una línea: `goToLine`, `lineRange` y `go`, y el de cerrar: `close`.
 - Los datos van en huecos entre llaves: `{count}`, `{line}`, `{column}`, `{key}`,
   `{path}`, `{more}`, `{location}`, `{detail}`, `{current}`. Se traducen los textos, nunca las
   claves ni los huecos.

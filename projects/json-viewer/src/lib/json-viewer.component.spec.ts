@@ -92,6 +92,43 @@ describe('JsonViewerComponent', () => {
       expect(pointers()).toEqual(['#', '#/config', '#/title']);
     });
 
+    it('la línea de expansión abre un nivel en cada paso y, tras el último, todo', () => {
+      const deep = { first: { second: { third: { fourth: { fifth: 1 } } } } };
+      createViewer({ value: deep, expansionLevels: 3, defaultDepth: 1, editable: true });
+      const slider = host.querySelector<HTMLInputElement>('.jv-levels__input')!;
+      const moveTo = (level: string): void => {
+        slider.value = level;
+        slider.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+      };
+      expect(slider.value).toBe('1');
+      moveTo('0');
+      expect(pointers()).toEqual(['#']);
+      expect(host.querySelector('.jv-levels__thumb')!.textContent).toBe('0');
+      moveTo('2');
+      expect(pointers()).toEqual(['#', '#/first', '#/first/second']);
+      click('.jv__toggle', blockAt('#/first'));
+      moveTo('3');
+      expect(pointers().length).toBe(4);
+      expect(slider.max).toBe('4');
+      moveTo('4');
+      expect(pointers().length).toBe(6);
+      const thumbText = (): string => host.querySelector('.jv-levels__thumb')!.textContent!;
+      expect(thumbText()).toBe('T');
+      expect(slider.getAttribute('aria-valuetext')).toBe('Todo');
+      setInputs({ lang: 'en' });
+      expect(thumbText()).toBe('A');
+
+      moveTo('2');
+      viewer.edit('text');
+      fixture.detectChanges();
+      expect(viewer.visibleDraft).toContain('"second": {…}');
+      moveTo('4');
+      expect(viewer.visibleDraft).toBe(viewer.draft);
+      setInputs({ expansionLevels: 0 });
+      expect(host.querySelector('.jv-levels')).toBeNull();
+    });
+
     it('selectedKey abre el camino y resalta el bloque', () => {
       createViewer({ value: SAMPLE, defaultDepth: 0, selectedKey: '#/config/columns/1' });
       expect(blockAt('#/config/columns/1')?.classList).toContain('jv__block--selected');
@@ -219,13 +256,13 @@ describe('JsonViewerComponent', () => {
 
     it('en edición pone el cursor al principio de la línea', () => {
       createViewer({ value: SAMPLE, editable: true });
-      viewer.edit();
+      viewer.edit('text');
       fixture.detectChanges();
       const area = host.querySelector<HTMLTextAreaElement>('.jv-edit__area')!;
       press(area, { key: 'g', ctrlKey: true });
       lineInput()!.value = '11';
       click('.jv-tools__go');
-      expect(viewer.draft.slice(area.selectionStart).startsWith('    "visible"')).toBeTrue();
+      expect(viewer.visibleDraft.slice(area.selectionStart).startsWith('    "visible"')).toBeTrue();
       expect(document.activeElement).toBe(area);
       expect(host.querySelector('.jv-edit__target')).not.toBeNull();
       area.value = '{}';
@@ -401,7 +438,7 @@ describe('JsonViewerComponent', () => {
     }
 
     function startEditing(): void {
-      createViewer({ value: SAMPLE, editable: true });
+      createViewer({ value: SAMPLE, editable: true, editMode: 'text', defaultDepth: 5 });
       viewer.edit();
       fixture.detectChanges();
     }
@@ -461,6 +498,94 @@ describe('JsonViewerComponent', () => {
       press({ key: 'Enter', ctrlKey: true });
       expect(edited).toEqual([SAMPLE]);
     });
+
+    describe('contraer', () => {
+      const visibleText = (): string => editArea().value;
+
+      function editArea(): HTMLTextAreaElement {
+        return host.querySelector<HTMLTextAreaElement>('.jv-edit__area')!;
+      }
+
+      /** Botón de contraer o expandir de una línea que se ve. */
+      function toggleOf(line: number): HTMLButtonElement | null {
+        const rows = Array.from(host.querySelectorAll('.jv-edit__row'));
+        return rows.find((row) => row.textContent === String(line))!.querySelector('button');
+      }
+
+      it('la flecha de la línea contrae el bloque y, al aplicar, el JSON sale completo', () => {
+        startEditing();
+        expect(toggleOf(4)!.getAttribute('aria-expanded')).toBe('true');
+        expect(toggleOf(5)).toBeNull();
+        toggleOf(2)!.click();
+        fixture.detectChanges();
+        expect(visibleText()).toBe('{\n  "config": {…},\n  "title": "Hola"\n}');
+        expect(host.querySelector('.jv-edit__ln')!.textContent).toBe('1' + '2' + '13' + '14');
+        expect(host.querySelector('.jv-edit__highlight')!.textContent).toBe(visibleText() + '\n ');
+        const edited: unknown[] = [];
+        viewer.valueEdit.subscribe((value) => edited.push(value));
+        type(visibleText().replace('Hola', 'Adiós'));
+        click('.jv-edit__btn--primary');
+        expect(edited).toEqual([{ ...SAMPLE, title: 'Adiós' }]);
+      });
+
+      it('«Contraer todo» y «Expandir todo» funcionan al editar', () => {
+        startEditing();
+        viewer.collapseAll();
+        fixture.detectChanges();
+        expect(host.querySelectorAll('.jv-edit__fold').length).toBe(1);
+        viewer.expandAll();
+        fixture.detectChanges();
+        expect(visibleText()).toBe(viewer.draft);
+      });
+
+      it('buscar e ir a una línea expanden el bloque que las oculta', () => {
+        startEditing();
+        viewer.collapseAll();
+        viewer.goToLine(5);
+        fixture.detectChanges();
+        expect(viewer.draft.split('\n')[4]).toContain('uno');
+        expect(visibleText()).toContain('uno');
+        viewer.collapseAll();
+        viewer.search('dos');
+        fixture.detectChanges();
+        expect(host.querySelector('.jv__mark--current')?.textContent).toBe('dos');
+      });
+
+      it('copiar y cortar se llevan lo contraído, y Ctrl + Z lo devuelve', () => {
+        startEditing();
+        viewer.collapseAll();
+        fixture.detectChanges();
+        const clipboardData = new DataTransfer();
+        editArea().setSelectionRange(0, visibleText().length);
+        editArea().dispatchEvent(new ClipboardEvent('copy', { clipboardData }));
+        expect(JSON.parse(clipboardData.getData('text/plain'))).toEqual(SAMPLE);
+        editArea().dispatchEvent(new ClipboardEvent('cut', { clipboardData }));
+        expect(viewer.draft).toBe('');
+        editArea().dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true }));
+        expect(JSON.parse(viewer.draft)).toEqual(SAMPLE);
+      });
+
+      it('los atajos de VS Code contraen y expanden el bloque del cursor', () => {
+        startEditing();
+        const inside = viewer.draft.indexOf('"visible"');
+        editArea().setSelectionRange(inside, inside);
+        editArea().dispatchEvent(new KeyboardEvent('keydown', { code: 'BracketLeft', ctrlKey: true, shiftKey: true }));
+        expect(visibleText()).toContain('"config": {…}');
+        editArea().dispatchEvent(new KeyboardEvent('keydown', { code: 'BracketRight', metaKey: true, altKey: true }));
+        expect(visibleText()).toBe(viewer.draft);
+      });
+
+      it('marca el error de un bloque contraído en la línea que se ve, y sin números quedan las flechas', () => {
+        startEditing();
+        viewer.onDraftInput('{\n  "a": {\n    "b": 1,\n    "b": 2\n  }\n}');
+        viewer.collapseAll();
+        fixture.detectChanges();
+        expect(host.querySelector('.jv-edit__ln--error')?.textContent).toBe('2');
+        setInputs({ showLineNumbers: false });
+        expect(host.querySelector('.jv-edit__number')).toBeNull();
+        expect(host.querySelectorAll('.jv-edit__toggle').length).toBe(2);
+      });
+    });
   });
 
   describe('esquema', () => {
@@ -478,10 +603,12 @@ describe('JsonViewerComponent', () => {
     };
     let edited: unknown[];
 
-    /** Visor editable cuyo JSON se actualiza con cada cambio, como en una aplicación. */
-    function createEditable(value: unknown = CONFIG, schema: JvSchema = SCHEMA): void {
+    /** Visor en edición visual cuyo JSON se actualiza al aplicar, como en una aplicación. */
+    function createEditable(value: unknown = CONFIG, schema: JvSchema | null = SCHEMA): void {
       edited = [];
       createViewer({ value, schema, editable: true });
+      viewer.edit();
+      fixture.detectChanges();
       viewer.valueEdit.subscribe((newValue) => {
         edited.push(newValue);
         setInputs({ value: newValue });
@@ -503,14 +630,17 @@ describe('JsonViewerComponent', () => {
       const theme = controlAt<HTMLSelectElement>('#/theme', 'select');
       expect(theme.selectedOptions[0].textContent).toBe('"dark"');
       change(theme, '0');
-      expect(edited).toEqual([{ ...CONFIG, theme: 'light' }]);
+      expect(viewer.shownValue).toEqual({ ...CONFIG, theme: 'light' });
       expect(theme.selectedOptions[0].textContent).toBe('"light"');
       expect(CONFIG.theme).toBe('dark');
 
       const size = controlAt<HTMLSelectElement>('#/size', 'select');
       expect(Array.from(size.options).map((option) => option.textContent)).toEqual(['"s" · Pequeño', '"l" · Grande', 'null']);
       change(size, '1');
-      expect(edited[1]).toEqual({ ...CONFIG, theme: 'light', size: 'l' });
+      expect(edited).toEqual([]);
+      click('.jv-edit__btn--primary');
+      expect(edited).toEqual([{ ...CONFIG, theme: 'light', size: 'l' }]);
+      expect(blockAt('#/theme')!.textContent).toContain('"light"');
     });
 
     it('un valor fuera de la lista se marca y se enseña hasta que se elige otro', () => {
@@ -529,7 +659,7 @@ describe('JsonViewerComponent', () => {
       expect(checkbox.checked).toBeTrue();
       checkbox.click();
       fixture.detectChanges();
-      expect(edited).toEqual([{ ...CONFIG, visible: false }]);
+      expect(viewer.shownValue).toEqual({ ...CONFIG, visible: false });
       expect(checkbox.checked).toBeFalse();
     });
 
@@ -537,22 +667,28 @@ describe('JsonViewerComponent', () => {
       createEditable();
       expect(controlAt<HTMLInputElement>('#/color').value).toBe('#d5d4ce');
       change(controlAt('#/color'), '#112233');
-      expect(edited).toEqual([{ ...CONFIG, color: '#112233' }]);
-      setInputs({ value: { color: '#ff000080' } });
+      expect(viewer.shownValue).toEqual({ ...CONFIG, color: '#112233' });
+      createEditable({ color: '#ff000080' });
       change(controlAt('#/color'), '#112233');
-      expect(edited[1]).toEqual({ color: '#11223380' });
+      expect(viewer.shownValue).toEqual({ color: '#11223380' });
     });
 
     it('guarda un número solo si cumple el esquema', () => {
       createEditable();
       const columns = controlAt<HTMLInputElement>('#/columns');
       change(columns, '13');
-      expect(edited).toEqual([]);
+      expect(viewer.shownValue).toEqual(CONFIG);
       expect(blockAt('#/columns')!.querySelector('.jv__field-error')?.textContent).toBe('Tiene que ser 12 o menos');
+      expect(host.querySelector<HTMLButtonElement>('.jv-edit__btn--primary')!.disabled).toBeTrue();
+      expect(viewer.applyEdit()).toBeFalse();
       change(columns, '');
-      expect(edited).toEqual([]);
+      expect(viewer.shownValue).toEqual(CONFIG);
+      columns.value = '5';
+      columns.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(host.querySelector<HTMLButtonElement>('.jv-edit__btn--primary')!.disabled).toBeFalse();
       change(columns, '5');
-      expect(edited).toEqual([{ ...CONFIG, columns: 5 }]);
+      expect(viewer.shownValue).toEqual({ ...CONFIG, columns: 5 });
       expect(columns.value).toBe('5');
       expect(host.querySelector('.jv__field-error')).toBeNull();
     });
@@ -572,26 +708,368 @@ describe('JsonViewerComponent', () => {
       expect(host.querySelector('.jv__field-error')).toBeNull();
       title.value = 'Adiós';
       press('Enter');
-      expect(edited).toEqual([{ ...CONFIG, title: 'Adiós' }]);
+      expect(viewer.shownValue).toEqual({ ...CONFIG, title: 'Adiós' });
+      title.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(viewer.editing).toBeFalse();
+      expect(edited).toEqual([]);
     });
 
     it('añade y quita elementos de un array dentro de sus límites', () => {
       createEditable();
       click('.jv__add', blockAt('#/tags'));
-      expect(edited[0]).toEqual({ ...CONFIG, tags: ['a', 'b'] });
+      expect(viewer.shownValue).toEqual({ ...CONFIG, tags: ['a', 'b'] });
       expect(blockAt('#/tags')!.querySelector('.jv__add')).toBeNull();
       click('.jv__remove', blockAt('#/tags/0'));
-      expect(edited[1]).toEqual({ ...CONFIG, tags: ['b'] });
+      expect(viewer.shownValue).toEqual({ ...CONFIG, tags: ['b'] });
     });
 
-    it('si la aplicación no acepta el cambio, se sigue viendo el valor actual', () => {
-      createViewer({ value: CONFIG, schema: SCHEMA, editable: true });
-      change(controlAt<HTMLSelectElement>('#/theme', 'select'), '0');
+    it('Cancelar deja el JSON como estaba, y un JSON nuevo no pisa lo que se está editando', () => {
+      createEditable();
       change(controlAt('#/columns'), '5');
-      controlAt<HTMLInputElement>('#/visible').click();
-      expect(controlAt<HTMLSelectElement>('#/theme', 'select').value).toBe('1');
-      expect(controlAt<HTMLInputElement>('#/columns').value).toBe('3');
-      expect(controlAt<HTMLInputElement>('#/visible').checked).toBeTrue();
+      setInputs({ value: { ...CONFIG, columns: 7 } });
+      expect(viewer.shownValue).toEqual({ ...CONFIG, columns: 5 });
+      viewer.cancelEdit();
+      fixture.detectChanges();
+      expect(edited).toEqual([]);
+      expect(blockAt('#/columns')!.textContent).toContain('7');
+    });
+
+    it('con edición permitida, pero sin empezarla, no se puede cambiar nada', () => {
+      createViewer({ value: CONFIG, schema: SCHEMA, editable: true });
+      expect(host.querySelector('.jv input, .jv select, .jv__add, .jv__remove')).toBeNull();
+    });
+
+    it('sin esquema, o donde no dice nada, cada valor se edita según su tipo', () => {
+      createEditable({ name: 'uno', size: 2, active: true, list: [1, 2], nothing: null }, null);
+      change(controlAt('#/name'), 'dos');
+      change(controlAt('#/size'), '');
+      expect(viewer.draftError).toBe('Tiene que ser de tipo number');
+      change(controlAt('#/size'), '2.5');
+      controlAt<HTMLInputElement>('#/active').click();
+      fixture.detectChanges();
+      click('.jv__remove', blockAt('#/list/0'));
+      viewer.applyEdit();
+      expect(edited).toEqual([{ name: 'dos', size: 2.5, active: false, list: [2], nothing: null }]);
+
+      createEditable({ theme: 'dark', other: 'x', fixed: { deep: 1 } }, { properties: { fixed: { readOnly: true } } });
+      expect(controlAt('#/other')).not.toBeNull();
+      expect(controlAt('#/fixed/deep')).toBeNull();
+    });
+
+    it('con un array de objetos seleccionado, solo se editan sus propiedades comunes, en todos a la vez', () => {
+      const coaches = [
+        { id: 1, wifi: true, seats: 64, place: { city: 'a', zip: 1 }, tags: ['x'] },
+        { id: 2, wifi: false, state: 'ok', place: { city: 'b' }, tags: [] },
+      ];
+      createEditable({ coaches, other: 'x' }, null);
+      viewer.expandAll();
+      fixture.detectChanges();
+      expect(controlAt<HTMLInputElement>('#/coaches/0/seats').disabled).toBeFalse();
+      const selected: string[] = [];
+      viewer.keySelect.subscribe((pointer) => selected.push(pointer));
+      click('.jv__key', blockAt('#/coaches'));
+      expect(selected).toEqual(['#/coaches']);
+      expect(blockAt('#/coaches')!.classList).toContain('jv__block--selected');
+      const isDisabled = (pointer: string): boolean => controlAt<HTMLInputElement>(pointer).disabled;
+      expect(['0/seats', '1/state', '0/place/zip', '0/tags/0'].map((path) => isDisabled(`#/coaches/${path}`))).toEqual([true, true, true, true]);
+      expect(['0/id', '1/wifi', '1/place/city'].map((path) => isDisabled(`#/coaches/${path}`))).toEqual([false, false, false]);
+      expect(isDisabled('#/other')).toBeFalse();
+      expect(blockAt('#/coaches/0/seats')!.querySelector('.jv__line--locked')).not.toBeNull();
+      expect(host.querySelector('.jv-edit__status')!.textContent).toContain('los 2 elementos de «coaches»');
+
+      change(controlAt('#/coaches/1/place/city'), 'c');
+      controlAt<HTMLInputElement>('#/coaches/0/wifi').click();
+      fixture.detectChanges();
+      click('.jv__key', blockAt('#/coaches'));
+      expect(isDisabled('#/coaches/0/seats')).toBeFalse();
+      change(controlAt('#/coaches/0/id'), '7');
+      viewer.applyEdit();
+      expect(edited).toEqual([{
+        coaches: [
+          { ...coaches[0], id: 7, wifi: false, place: { city: 'c', zip: 1 } },
+          { ...coaches[1], wifi: false, place: { city: 'c' } },
+        ],
+        other: 'x',
+      }]);
+    });
+
+    it('un identificador se edita por separado, pero no en grupo, y avisa si se repite', () => {
+      const schema: JvSchema = { items: { properties: { id: { type: 'integer', 'x-identifier': true } } } };
+      createEditable([{ id: 1, wifi: true }, { id: 2, wifi: true }], schema);
+      viewer.selectKey(viewer.root!);
+      fixture.detectChanges();
+      expect(controlAt<HTMLInputElement>('#/0/id').disabled).toBeTrue();
+      expect(blockAt('#/0/id')!.querySelector('.jv__line')!.getAttribute('title')).toContain('es un identificador');
+      expect(controlAt<HTMLInputElement>('#/0/wifi').disabled).toBeFalse();
+      viewer.selectKey(viewer.root!);
+      fixture.detectChanges();
+      change(controlAt('#/0/id'), '2');
+      expect(blockAt('#/1/id')!.querySelector('.jv__line--error')!.getAttribute('title')).toBe('Identificador repetido: 2');
+      expect(viewer.draftWarning).toContain('Identificador repetido: 2');
+      expect(viewer.applyEdit()).toBeTrue();
+      expect(edited).toEqual([[{ id: 2, wifi: true }, { id: 2, wifi: true }]]);
+    });
+
+    it('Visual y Texto comparten los cambios, y con un error en el texto no se cambia', () => {
+      createEditable();
+      change(controlAt('#/columns'), '5');
+      const [visualButton, textButton] = Array.from(host.querySelectorAll<HTMLButtonElement>('.jv-edit__mode'));
+      textButton.click();
+      fixture.detectChanges();
+      expect(JSON.parse(viewer.draft)).toEqual({ ...CONFIG, columns: 5 });
+      expect(visualButton.isConnected).toBeFalse();
+      viewer.onDraftInput('{"columns": 5, ');
+      fixture.detectChanges();
+      expect(host.querySelector<HTMLButtonElement>('.jv-edit__mode')!.disabled).toBeTrue();
+      viewer.onDraftInput('{"columns": 5, "nueva": "x"}');
+      fixture.detectChanges();
+      click('.jv-edit__mode');
+      expect(controlAt<HTMLInputElement>('#/nueva').value).toBe('x');
+      viewer.applyEdit();
+      expect(edited).toEqual([{ columns: 5, nueva: 'x' }]);
+    });
+
+    describe('deshacer', () => {
+      function button(action: 'undo' | 'redo'): HTMLButtonElement | null {
+        return host.querySelector(`.jv-tools__open--${action}`);
+      }
+
+      function isAvailable(action: 'undo' | 'redo'): boolean {
+        return button(action)?.getAttribute('aria-disabled') === 'false';
+      }
+
+      function press(target: Element, init: KeyboardEventInit): KeyboardEvent {
+        const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+        target.dispatchEvent(event);
+        fixture.detectChanges();
+        return event;
+      }
+
+      /** Aplica un cambio de `columns`, y la aplicación lo acepta. */
+      function applyColumns(columns: number): void {
+        viewer.edit();
+        fixture.detectChanges();
+        change(controlAt('#/columns'), String(columns));
+        click('.jv-edit__btn--primary');
+      }
+
+      it('en modo lectura vuelve, uno a uno, a los JSON de antes de aplicar, y los rehace', () => {
+        createEditable({ columns: 1 });
+        viewer.cancelEdit();
+        fixture.detectChanges();
+        expect([isAvailable('undo'), isAvailable('redo')]).toEqual([false, false]);
+        button('undo')!.click();
+        applyColumns(2);
+        applyColumns(3);
+        edited.length = 0;
+        click('.jv-tools__open--undo');
+        click('.jv-tools__open--undo');
+        expect(edited).toEqual([{ columns: 2 }, { columns: 1 }]);
+        expect(viewer.value).toEqual({ columns: 1 });
+        expect([isAvailable('undo'), isAvailable('redo')]).toEqual([false, true]);
+        press(host.querySelector('.jv')!, { key: 'Z', metaKey: true, shiftKey: true });
+        expect(viewer.value).toEqual({ columns: 2 });
+        press(host.querySelector('.jv')!, { key: 'z', ctrlKey: true });
+        expect(viewer.value).toEqual({ columns: 1 });
+        applyColumns(5);
+        expect(isAvailable('redo')).toBeFalse();
+      });
+
+      it('un JSON distinto de la aplicación borra el historial, y aplicar sin cambios no lo toca', () => {
+        createEditable({ columns: 1 });
+        click('.jv-edit__btn--primary');
+        expect(viewer.canUndo).toBeFalse();
+        applyColumns(2);
+        setInputs({ value: { columns: 2 } });
+        expect(viewer.canUndo).toBeTrue();
+        setInputs({ value: { columns: 8 } });
+        expect(viewer.canUndo).toBeFalse();
+      });
+
+      it('si la aplicación no acepta el cambio, no hay nada que deshacer', () => {
+        createViewer({ value: { columns: 1 }, schema: SCHEMA, editable: true });
+        applyColumns(2);
+        expect(viewer.canUndo).toBeFalse();
+      });
+
+      it('en la edición visual deshace los cambios sin aplicar, también los de un grupo de una vez', () => {
+        const cars = [{ seats: 1 }, { seats: 2 }];
+        createEditable({ cars }, null);
+        viewer.expandAll();
+        fixture.detectChanges();
+        click('[data-pointer="#/cars"] > .jv__line .jv__key');
+        change(controlAt('#/cars/0/seats'), '9');
+        expect(viewer.shownValue).toEqual({ cars: [{ seats: 9 }, { seats: 9 }] });
+        click('.jv-tools__open--undo');
+        expect(viewer.shownValue).toEqual({ cars });
+        expect(controlAt<HTMLInputElement>('#/cars/1/seats').value).toBe('2');
+        click('.jv-tools__open--redo');
+        expect(viewer.shownValue).toEqual({ cars: [{ seats: 9 }, { seats: 9 }] });
+        expect(edited).toEqual([]);
+        viewer.cancelEdit();
+        fixture.detectChanges();
+        expect(viewer.canUndo).toBeFalse();
+      });
+
+      it('mientras se escribe en una casilla, Ctrl + Z es el del navegador', () => {
+        createEditable({ columns: 1 });
+        change(controlAt('#/columns'), '2');
+        const input = controlAt<HTMLInputElement>('#/columns');
+        input.value = '4';
+        expect(press(input, { key: 'z', ctrlKey: true }).defaultPrevented).toBeFalse();
+        input.value = '2';
+        expect(press(input, { key: 'z', ctrlKey: true }).defaultPrevented).toBeTrue();
+        expect(viewer.shownValue).toEqual({ columns: 1 });
+      });
+
+      it('en el texto usa su historial, y pasar de una forma a otra se deshace como un cambio', () => {
+        createEditable({ columns: 1 });
+        viewer.changeEditMode('text');
+        viewer.onDraftInput('{"columns": 2}');
+        fixture.detectChanges();
+        click('.jv-tools__open--undo');
+        expect(JSON.parse(viewer.draft)).toEqual({ columns: 1 });
+        click('.jv-tools__open--redo');
+        viewer.changeEditMode('visual');
+        fixture.detectChanges();
+        click('.jv-tools__open--undo');
+        expect(viewer.shownValue).toEqual({ columns: 1 });
+      });
+
+      it('los botones solo están si se puede editar y no se han quitado', () => {
+        createViewer({ value: { columns: 1 } });
+        expect(button('undo')).toBeNull();
+        setInputs({ editable: true });
+        expect(button('undo')).not.toBeNull();
+        setInputs({ undoable: false });
+        expect(button('undo')).toBeNull();
+      });
+    });
+
+    describe('mover y ordenar propiedades', () => {
+      const keysAt = (pointer: string): string[] =>
+        Object.keys((pointer === '#' ? viewer.shownValue : (viewer.shownValue as Record<string, object>)[pointer.slice(2)]) as object);
+
+      function point(type: string, target: EventTarget, clientY: number, init: PointerEventInit = {}): void {
+        const event = new PointerEvent(type, { bubbles: true, cancelable: true, clientY, pointerId: 1, ...init });
+        target.dispatchEvent(event);
+        fixture.detectChanges();
+      }
+
+      /** Arrastra una clave hasta la mitad superior o inferior de otro bloque, sin soltarla. */
+      function dragOver(pointer: string, overPointer: string, part: 'top' | 'bottom', selector = '.jv__key'): number {
+        const handle = blockAt(pointer)!.querySelector(selector)!;
+        const { top, bottom } = blockAt(overPointer)!.getBoundingClientRect();
+        const clientY = part === 'top' ? top + 2 : bottom - 2;
+        point('pointerdown', handle, handle.getBoundingClientRect().top + 5);
+        point('pointermove', document, clientY);
+        return clientY;
+      }
+
+      beforeEach(() => {
+        createEditable({ b: 1, d: { z: 1, y: 2 }, a: 2, C: [{ n: 1, m: 2 }, { n: 1, m: 2 }] }, null);
+        document.body.appendChild(host);
+        viewer.expandAll();
+        fixture.detectChanges();
+      });
+
+      it('arrastrar una clave la mueve dentro de su nivel, y se puede deshacer y aplicar', () => {
+        const clientY = dragOver('#/a', '#/b', 'top');
+        expect(host.querySelector('.jv__drop')?.parentElement).toBe(blockAt('#/b'));
+        expect(blockAt('#/a')!.classList).toContain('jv__block--dragged');
+        point('pointerup', document, clientY);
+        expect(keysAt('#')).toEqual(['a', 'b', 'd', 'C']);
+        expect(host.querySelector('.jv__drop, .jv__block--dragged')).toBeNull();
+        click('.jv-tools__open--undo');
+        expect(keysAt('#')).toEqual(['b', 'd', 'a', 'C']);
+        click('.jv-tools__open--redo');
+        click('.jv-edit__btn--primary');
+        expect(Object.keys(edited[0] as object)).toEqual(['a', 'b', 'd', 'C']);
+        // También cuenta como un cambio aplicado, aunque solo varíe el orden
+        click('.jv-tools__open--undo');
+        expect(keysAt('#')).toEqual(['b', 'd', 'a', 'C']);
+      });
+
+      it('hacia abajo, con el asa, y nunca fuera de su objeto', () => {
+        point('pointerup', document, dragOver('#/b', '#/C', 'bottom', '.jv__grip'));
+        expect(keysAt('#')).toEqual(['d', 'a', 'C', 'b']);
+        point('pointerup', document, dragOver('#/d/z', '#/b', 'bottom'));
+        expect(keysAt('#/d')).toEqual(['y', 'z']);
+        expect(keysAt('#')).toEqual(['d', 'a', 'C', 'b']);
+      });
+
+      it('Esc deja la propiedad en su sitio sin salir de la edición, y una pulsación sin mover no arrastra', () => {
+        const clientY = dragOver('#/a', '#/b', 'top');
+        host.querySelector('.jv')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        point('pointerup', document, clientY);
+        expect(viewer.editing).toBeTrue();
+        const key = blockAt('#/a')!.querySelector('.jv__key')!;
+        point('pointerdown', key, 10);
+        point('pointermove', document, 12);
+        point('pointerup', document, 12);
+        expect(keysAt('#')).toEqual(['b', 'd', 'a', 'C']);
+        expect(viewer.canUndo).toBeFalse();
+      });
+
+      it('las flechas mueven la propiedad del asa, que conserva el foco', () => {
+        const grip = blockAt('#/a')!.querySelector<HTMLElement>('.jv__grip')!;
+        grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+        fixture.detectChanges();
+        expect(keysAt('#')).toEqual(['b', 'a', 'd', 'C']);
+        expect(document.activeElement?.closest('.jv__block')).toBe(blockAt('#/a'));
+      });
+
+      it('los botones ordenan solo el nivel de la propiedad seleccionada', () => {
+        click('.jv-tools__open--sort-asc');
+        expect(keysAt('#')).toEqual(['a', 'b', 'C', 'd']);
+        expect(keysAt('#/d')).toEqual(['z', 'y']);
+        click('.jv__key', blockAt('#/d/z'));
+        expect(blockAt('#/d/z')!.classList).toContain('jv__block--selected');
+        expect(host.querySelector('.jv-tools__open--sort-asc')?.getAttribute('title')).toBe('Ordenar de la A a la Z: d');
+        click('.jv-tools__open--sort-asc');
+        expect(keysAt('#/d')).toEqual(['y', 'z']);
+        click('.jv-tools__open--undo');
+        expect(keysAt('#/d')).toEqual(['z', 'y']);
+        click('.jv__key', blockAt('#/d'));
+        click('.jv-tools__open--sort-desc');
+        expect(keysAt('#')).toEqual(['d', 'C', 'b', 'a']);
+      });
+
+      it('el orden pasa al texto y vuelve, como un cambio más', () => {
+        viewer.sortLevel('asc');
+        viewer.changeEditMode('text');
+        expect(Object.keys(JSON.parse(viewer.draft))).toEqual(['a', 'b', 'C', 'd']);
+        viewer.undo();
+        viewer.changeEditMode('visual');
+        expect(keysAt('#')).toEqual(['b', 'd', 'a', 'C']);
+      });
+
+      it('las claves que son un entero no se mueven ni dejan pasar a otra por delante', () => {
+        viewer.cancelEdit();
+        setInputs({ value: { b: 1, 2: 'dos', a: 1, 1: 'uno' } });
+        viewer.edit();
+        fixture.detectChanges();
+        expect(blockAt('#/1')!.querySelector('.jv__grip')).toBeNull();
+        point('pointerup', document, dragOver('#/a', '#/1', 'top'));
+        expect(keysAt('#')).toEqual(['1', '2', 'a', 'b']);
+        viewer.sortLevel('desc');
+        expect(keysAt('#')).toEqual(['1', '2', 'b', 'a']);
+      });
+
+      it('con un array seleccionado no se arrastra lo de sus elementos, y fuera de la edición visual, nada', () => {
+        expect(blockAt('#/C/0/n')!.querySelector('.jv__grip')).not.toBeNull();
+        click('.jv__key', blockAt('#/C'));
+        expect(blockAt('#/C/0/n')!.querySelector('.jv__grip')).toBeNull();
+        setInputs({ reorderable: false, sortable: false });
+        expect(host.querySelector('.jv__grip, .jv-tools__open--sort-asc')).toBeNull();
+        setInputs({ reorderable: true, sortable: true });
+        viewer.cancelEdit();
+        fixture.detectChanges();
+        expect(host.querySelector('.jv__grip, .jv-tools__open--sort-asc')).toBeNull();
+        viewer.moveKey('#/a', 0);
+        viewer.sortLevel('asc');
+        expect(keysAt('#')).toEqual(['b', 'd', 'a', 'C']);
+      });
     });
 
     it('sin edición no hay controles, pero sí la muestra de color y los errores', () => {
@@ -607,7 +1085,7 @@ describe('JsonViewerComponent', () => {
 
     it('el modo edición avisa de lo que no cumple el esquema, pero lo aplica', () => {
       createEditable();
-      viewer.edit();
+      viewer.changeEditMode('text');
       expect(viewer.draftWarning).toBeNull();
       viewer.onDraftInput('{\n  "visible": true,\n  "columns": 0.5\n}');
       fixture.detectChanges();
@@ -623,7 +1101,7 @@ describe('JsonViewerComponent', () => {
 
     it('al empezar a editar ya avisa, y un error de sintaxis va antes que el aviso', () => {
       createEditable({ columns: 99 });
-      viewer.edit();
+      viewer.changeEditMode('text');
       expect(viewer.draftWarning).toContain('Tiene que ser 12 o menos');
       viewer.onDraftInput('{"columns": 99');
       expect(viewer.draftWarning).toBeNull();

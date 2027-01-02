@@ -1,5 +1,5 @@
 import { Component, ViewChild } from '@angular/core';
-import { JsonViewerComponent, JvLineAction, JvLineActionEvent, JvRegion, valueAtPointer } from '@robequiron/json-viewer';
+import { JsonViewerComponent, JvLineAction, JvLineActionEvent, JvRegion } from '@robequiron/json-viewer';
 import { ViewerEvent } from './models/viewer-event.model';
 import { ViewerOptions, ViewerToggle, ViewerToggleField } from './models/viewer-options.model';
 import { NIGHT_TRAIN, overbookedPointers, restaurantPointer } from './night-train.example';
@@ -24,17 +24,21 @@ export class AppComponent {
     { name: 'searchable', label: 'Buscador', hint: 'Con la lupa: prueba con «wifi» y pulsa Enter.' },
     { name: 'lineNavigation', label: 'Ir a línea', hint: 'Pulsa en el JSON y después Ctrl/⌘ + G.' },
     { name: 'copyable', label: 'Copiar', hint: 'Pasa el ratón por una línea.' },
-    { name: 'editable', label: 'Edición', hint: 'Activa el botón «Editar JSON».' },
-    { name: 'schema', label: 'Esquema', hint: 'Con la edición, cambia cada valor desde su línea.' },
+    { name: 'editable', label: 'Edición', hint: 'Activa el botón «Editar JSON»: visual o como texto.' },
+    { name: 'undoable', label: 'Deshacer', hint: 'Edita algo, aplícalo y pulsa la flecha junto a la lupa.' },
+    { name: 'reorderable', label: 'Mover propiedades', hint: 'Al editar, arrastra una clave dentro de su nivel.' },
+    { name: 'sortable', label: 'Ordenar', hint: 'Al editar, ordena el nivel de la clave seleccionada.' },
+    { name: 'schema', label: 'Esquema', hint: 'Al editar, decide el control de cada valor.' },
     { name: 'errors', label: 'Errores', hint: 'El coche 2 tiene más reservas que plazas.' },
     { name: 'regions', label: 'Tramos', hint: 'El coche restaurante viene de otro fichero.' },
-    { name: 'actions', label: 'Acciones propias', hint: 'Cambia el wifi de un coche desde su línea.' },
+    { name: 'actions', label: 'Acciones propias', hint: 'Pasa el ratón por el número de un coche.' },
     { name: 'showLineNumbers', label: 'Números de línea', hint: 'También al editar.' },
     { name: 'dark', label: 'Colores oscuros', hint: 'Con las variables CSS del visor.' },
   ];
   readonly depths = [0, 1, 2, 3, 4];
-  readonly wifiActions: JvLineAction[] = [
-    { name: 'toggleBoolean', text: 'Cambiar', title: 'Cambiar entre true y false', keys: ['wifi'] },
+  readonly levelCounts = [0, 3, 4, 5, 6];
+  readonly coachActions: JvLineAction[] = [
+    { name: 'showCoach', text: 'Ver coche', title: 'Emite lineAction con este coche', keys: ['numero'] },
   ];
   readonly trainSchema = NIGHT_TRAIN_SCHEMA;
   readonly noActions: JvLineAction[] = [];
@@ -45,6 +49,9 @@ export class AppComponent {
     showLineNumbers: true,
     copyable: true,
     editable: true,
+    undoable: true,
+    reorderable: true,
+    sortable: true,
     schema: true,
     errors: true,
     regions: true,
@@ -52,6 +59,7 @@ export class AppComponent {
     dark: false,
     lang: 'es',
     defaultDepth: 3,
+    expansionLevels: 5,
   };
   /** JSON que enseña el visor. */
   train: unknown = NIGHT_TRAIN;
@@ -85,6 +93,11 @@ export class AppComponent {
     this.refresh();
   }
 
+  setExpansionLevels(levels: string): void {
+    this.options = { ...this.options, expansionLevels: Number(levels) };
+    this.refresh();
+  }
+
   onKeySelect(pointer: string): void {
     this.selectedKey = pointer;
     this.log('keySelect', pointer);
@@ -96,15 +109,8 @@ export class AppComponent {
     this.setTrain(train);
   }
 
-  /** Cambia el true/false de la línea en una copia del JSON. */
   onLineAction(event: JvLineActionEvent): void {
     this.log('lineAction', { action: event.action.name, path: event.path, value: event.value });
-    if (event.key === null || typeof event.value !== 'boolean') return;
-    const train = structuredClone(this.train);
-    const parentPointer = event.pointer.slice(0, event.pointer.lastIndexOf('/'));
-    const parent = valueAtPointer(train, parentPointer) as Record<string, unknown>;
-    parent[event.key] = !event.value;
-    this.setTrain(train);
   }
 
   /** Vuelve al JSON del principio. */

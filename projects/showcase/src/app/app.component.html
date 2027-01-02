@@ -10,8 +10,6 @@
       <div class="demo__bar">
         <h2 class="demo__title" id="demo-title">Un tren nocturno, en JSON</h2>
         <div class="demo__buttons">
-          <button type="button" class="button" [disabled]="viewer.editing" (click)="viewer.expandAll()">Expandir todo</button>
-          <button type="button" class="button" [disabled]="viewer.editing" (click)="viewer.collapseAll()">Contraer todo</button>
           <button type="button" class="button" (click)="restore()">Restaurar</button>
           <button type="button" class="button button--main" [disabled]="!options.editable || viewer.editing"
             (click)="viewer.edit()">Editar JSON</button>
@@ -29,11 +27,15 @@
             [showLineNumbers]="options.showLineNumbers"
             [copyable]="options.copyable"
             [editable]="options.editable"
+            [undoable]="options.undoable"
+            [reorderable]="options.reorderable"
+            [sortable]="options.sortable"
             [defaultDepth]="options.defaultDepth"
+            [expansionLevels]="options.expansionLevels"
             [lang]="options.lang"
             [errorPointers]="errorPointers"
             [regions]="regions"
-            [actions]="options.actions ? wifiActions : noActions"
+            [actions]="options.actions ? coachActions : noActions"
             (keySelect)="onKeySelect($event)"
             (valueEdit)="onValueEdit($event)"
             (editingChange)="log('editingChange', $event)"
@@ -79,6 +81,12 @@
       <label class="select">Niveles abiertos
         <select (change)="setDepth($any($event.target).value)">
           <option *ngFor="let depth of depths" [value]="depth" [selected]="depth === options.defaultDepth">{{ depth }}</option>
+        </select>
+      </label>
+      <label class="select">Línea de expansión
+        <select (change)="setExpansionLevels($any($event.target).value)">
+          <option *ngFor="let count of levelCounts" [value]="count" [selected]="count === options.expansionLevels">{{
+            count ? count + ' niveles' : 'Sin línea' }}</option>
         </select>
       </label>
     </div>

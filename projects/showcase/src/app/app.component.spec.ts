@@ -23,34 +23,35 @@ describe('Showcase', () => {
     expect(lineAt('#/coches/2').querySelector('.jv__region')?.textContent).toContain('restaurante.json');
   });
 
-  it('la acción propia cambia el wifi sin tocar el ejemplo original', () => {
-    lineAt('#/coches/1/wifi').querySelector<HTMLElement>('.jv__action')!.click();
+  it('la acción propia emite su evento sin cambiar el JSON', () => {
+    lineAt('#/coches/1/numero').querySelector<HTMLElement>('.jv__action')!.click();
     fixture.detectChanges();
-    expect(lineAt('#/coches/1/wifi').textContent).toContain('true');
-    expect(NIGHT_TRAIN.coches[1].wifi).toBeFalse();
     expect(host.querySelector('.events__item')?.textContent).toContain('lineAction');
-    fixture.componentInstance.restore();
-    fixture.detectChanges();
-    expect(lineAt('#/coches/1/wifi').textContent).toContain('false');
+    expect(fixture.componentInstance.train).toBe(NIGHT_TRAIN);
   });
 
-  it('con el esquema, cada valor se cambia desde su línea', () => {
+  it('los valores solo se cambian tras «Editar JSON», y al aplicar llegan a la aplicación', () => {
+    expect(host.querySelector('.jv select, .jv input')).toBeNull();
+    host.querySelector<HTMLElement>('.button--main')!.click();
+    fixture.detectChanges();
     const select = lineAt('#/coches/0/tipo').querySelector('select')!;
     select.value = '1';
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
+    expect(fixture.componentInstance.train).toBe(NIGHT_TRAIN);
+    host.querySelector<HTMLElement>('.jv-edit__btn--primary')!.click();
+    fixture.detectChanges();
     expect((fixture.componentInstance.train as typeof NIGHT_TRAIN).coches[0].tipo).toBe('literas');
     expect(NIGHT_TRAIN.coches[0].tipo).toBe('butacas');
-
-    fixture.componentInstance.setToggle('schema', false);
-    fixture.detectChanges();
-    expect(host.querySelector('.jv select')).toBeNull();
+    expect(host.querySelector('.jv select, .jv input')).toBeNull();
   });
 
   it('las opciones cambian el visor y el código', () => {
     fixture.componentInstance.setToggle('searchable', false);
     fixture.componentInstance.setToggle('errors', false);
     fixture.componentInstance.setToggle('lineNavigation', false);
+    fixture.componentInstance.setToggle('undoable', false);
+    fixture.componentInstance.setExpansionLevels('0');
     fixture.detectChanges();
     expect(host.querySelector('.jv-tools')).toBeNull();
     expect(host.querySelector('.jv__line--error')).toBeNull();

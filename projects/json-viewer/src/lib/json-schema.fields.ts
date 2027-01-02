@@ -1,6 +1,6 @@
 import { isJsonObject, JsonSchemaEvaluator } from './json-schema.evaluator';
-import { jsonEquals, parseCssColor, primitiveDisplay } from './json-viewer.utils';
-import { JvSchemaRecord } from './models/schema-evaluation.model';
+import { escapeSegment, JV_ROOT_KEY, jsonEquals, parseCssColor, primitiveDisplay } from './json-viewer.utils';
+import { JvSchemaIssue, JvSchemaRecord } from './models/schema-evaluation.model';
 import { JvSchemaControl, JvSchemaField, JvSchemaOption, JvSchemaTraits } from './models/schema-field.model';
 import { JvSchema, JvSchemaObject } from './models/schema.model';
 
@@ -39,6 +39,7 @@ function emptyTraits(): JvSchemaTraits {
     types: null,
     isColor: false,
     readOnly: false,
+    isIdentifier: false,
     minItems: 0,
     maxItems: Infinity,
     uniqueItems: false,
@@ -54,6 +55,7 @@ function combineTraits(first: JvSchemaTraits, second: JvSchemaTraits): JvSchemaT
     types: combine(first.types, second.types, commonTypes) ?? null,
     isColor: first.isColor || second.isColor,
     readOnly: first.readOnly || second.readOnly,
+    isIdentifier: first.isIdentifier || second.isIdentifier,
     minimum: combine(first.minimum, second.minimum, Math.max),
     maximum: combine(first.maximum, second.maximum, Math.min),
     multipleOf: first.multipleOf ?? second.multipleOf,
@@ -80,6 +82,7 @@ export function schemaTraits(
     types,
     isColor: schema.format === 'color',
     readOnly: schema.readOnly === true,
+    isIdentifier: schema['x-identifier'] === true,
     minimum: schema.minimum,
     maximum: schema.maximum,
     multipleOf: schema.multipleOf,
@@ -108,6 +111,7 @@ export function schemaTraits(
       options: isClosedList ? branchTraits.flatMap((branch) => branch.options ?? []) : null,
       types: hasTypes ? [...new Set(branchTraits.flatMap((branch) => branch.types ?? []))] : null,
       isColor: branchTraits.some((branch) => branch.isColor),
+      isIdentifier: branchTraits.some((branch) => branch.isIdentifier),
     });
   }
 
@@ -116,6 +120,45 @@ export function schemaTraits(
     traits.options = traits.types.flatMap((type) => (type === 'null' ? [null] : [false, true])).map((option) => toOption(option));
   }
   return traits;
+}
+
+/** Avisos de los identificadores (`x-identifier`) que se repiten entre los elementos de un mismo array. */
+export function identifierIssues(
+  evaluator: JsonSchemaEvaluator,
+  records: JvSchemaRecord[],
+  valueAt: (pointer: string) => unknown
+): JvSchemaIssue[] {
+  const identifierBySchema = new Map<JvSchema, boolean>();
+  const isIdentifier = (schema: JvSchema): boolean => {
+    const known = identifierBySchema.get(schema) ?? schemaTraits(evaluator, schema).isIdentifier;
+    identifierBySchema.set(schema, known);
+    return known;
+  };
+  const identifierPointers = new Set(
+    records.filter((record) => isIdentifier(record.schema)).map((record) => record.pointer)
+  );
+
+  // Se comparan los que están en el mismo sitio de cada elemento del array más cercano
+  const pointersByIdentifier = new Map<string, string[]>();
+  for (const pointer of identifierPointers) {
+    const value = valueAt(pointer);
+    const segments = pointer.split('/');
+    let arrayLength = segments.length - 1;
+    while (arrayLength > 0 && !Array.isArray(valueAt(segments.slice(0, arrayLength).join('/')))) arrayLength--;
+    if (!arrayLength || value === null || value === undefined) continue;
+    const place = [segments.slice(0, arrayLength), segments.slice(arrayLength + 1), value];
+    const identifier = JSON.stringify(place);
+    pointersByIdentifier.set(identifier, [...(pointersByIdentifier.get(identifier) ?? []), pointer]);
+  }
+  return [...pointersByIdentifier.values()]
+    .filter((pointers) => pointers.length > 1)
+    .flatMap((pointers) =>
+      pointers.map((pointer): JvSchemaIssue => ({
+        pointer,
+        text: 'schemaIdentifier',
+        params: { value: primitiveDisplay(valueAt(pointer)).display },
+      }))
+    );
 }
 
 /** Esquemas de los elementos de un array en una posición. */
@@ -218,6 +261,20 @@ export function newArrayItem(evaluator: JsonSchemaEvaluator, schemas: JvSchema[]
   return options ? cloneJson(options.find((option) => !items.some((existing) => jsonEquals(existing, option.value)))?.value) : item;
 }
 
+/** Lo que dice el esquema de un valor; si no dice nada, el tipo que tiene ahora. */
+function currentValueTraits(value: unknown, traits: JvSchemaTraits): JvSchemaTraits {
+  const type = typeof value;
+  if (traits.types || traits.options || traits.isColor || !['string', 'number', 'boolean'].includes(type)) return traits;
+  return { ...traits, types: [type], options: type === 'boolean' ? [toOption(false), toOption(true)] : null };
+}
+
+/** Punteros de un valor y de todo lo que contiene. */
+function allPointers(value: unknown, pointer: string): string[] {
+  if (value === null || typeof value !== 'object') return [pointer];
+  const children = Object.entries(value as Record<string, unknown>);
+  return [pointer, ...children.flatMap(([key, child]) => allPointers(child, `${pointer}/${escapeSegment(key)}`))];
+}
+
 /** Control que corresponde a un valor, o null si no se puede cambiar desde su línea. */
 function controlFor(value: unknown, traits: JvSchemaTraits, options: JvSchemaOption[]): JvSchemaControl | null {
   if (options.length) {
@@ -234,17 +291,27 @@ function controlFor(value: unknown, traits: JvSchemaTraits, options: JvSchemaOpt
   return null;
 }
 
-/** Cómo se enseña y se cambia cada valor del JSON, por puntero. */
+/**
+ * Cómo se enseña y se cambia cada valor del JSON, por puntero. Con `includesAll`, también los valores de los
+ * que el esquema no dice nada, para poder editarlos.
+ */
 export function buildSchemaFields(
   evaluator: JsonSchemaEvaluator,
   records: JvSchemaRecord[],
-  valueAt: (pointer: string) => unknown
+  valueAt: (pointer: string) => unknown,
+  includesAll = false
 ): Map<string, JvSchemaField> {
   const schemasByPointer = new Map<string, JvSchema[]>();
   for (const { pointer, schema, fromBranch } of records) {
     // El `const` que distingue una rama no limita el valor: se puede pasar a otra rama
     if (fromBranch && schemaTraits(evaluator, schema).options?.length === 1) continue;
     schemasByPointer.set(pointer, [...(schemasByPointer.get(pointer) ?? []), schema]);
+  }
+
+  if (includesAll) {
+    for (const pointer of allPointers(valueAt(JV_ROOT_KEY), JV_ROOT_KEY)) {
+      if (!schemasByPointer.has(pointer)) schemasByPointer.set(pointer, []);
+    }
   }
 
   const traitsByPointer = new Map<string, JvSchemaTraits>();
@@ -261,8 +328,9 @@ export function buildSchemaFields(
 
   const fields = new Map<string, JvSchemaField>();
   schemasByPointer.forEach((schemas, pointer) => {
-    const traits = traitsByPointer.get(pointer)!;
     const value = valueAt(pointer);
+    const schemaOnlyTraits = traitsByPointer.get(pointer)!;
+    const traits = includesAll ? currentValueTraits(value, schemaOnlyTraits) : schemaOnlyTraits;
     const readOnly = isReadOnly(pointer);
     const isContainer = value !== null && typeof value === 'object';
     const options = isContainer ? [] : allowedOptions(evaluator, traits.options, schemas) ?? [];
@@ -277,9 +345,11 @@ export function buildSchemaFields(
       color: color && String(value),
       hexColor: color?.hex ?? '#000000',
       text: showsText ? String(value) : '',
+      acceptsNull: !!traits.types?.includes('null'),
       minimum: traits.minimum ?? null,
       maximum: traits.maximum ?? null,
       step: traits.multipleOf ?? (isInteger ? 1 : 'any'),
+      isIdentifier: traits.isIdentifier,
       schemas,
       canAddItem: Array.isArray(value) && !readOnly && newArrayItem(evaluator, schemas, value) !== undefined,
       canRemove: false,

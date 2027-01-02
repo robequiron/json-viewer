@@ -32,7 +32,7 @@ export const NIGHT_TRAIN_SCHEMA: JvSchema = {
       type: 'object',
       required: ['numero', 'tipo', 'plazas', 'reservas', 'wifi'],
       properties: {
-        numero: { type: 'integer', minimum: 1 },
+        numero: { type: 'integer', minimum: 1, 'x-identifier': true },
         tipo: { enum: ['butacas', 'literas', 'restaurante'] },
         plazas: { type: 'integer', minimum: 0, maximum: 80 },
         reservas: { type: 'integer', minimum: 0 },

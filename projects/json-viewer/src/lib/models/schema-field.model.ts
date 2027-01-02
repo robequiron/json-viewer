@@ -18,6 +18,8 @@ export interface JvSchemaTraits {
   types: string[] | null;
   isColor: boolean;
   readOnly: boolean;
+  /** Identifica a su elemento (`x-identifier`). */
+  isIdentifier: boolean;
   minimum?: number;
   maximum?: number;
   multipleOf?: number;
@@ -42,10 +44,14 @@ export interface JvSchemaField {
   hexColor: string;
   /** Valor actual, sin comillas, para los controles `number` y `text`. */
   text: string;
+  /** Si admite null: con el control `number`, al dejarlo vacío. */
+  acceptsNull: boolean;
   /** Límites del control `number`; null si no hay. */
   minimum: number | null;
   maximum: number | null;
   step: number | 'any';
+  /** Si identifica al elemento de un array (`x-identifier`): no se cambia en todos a la vez. */
+  isIdentifier: boolean;
   /** Esquemas que tiene que cumplir el valor nuevo. */
   schemas: JvSchema[];
   /** Array al que se le puede añadir un elemento. */

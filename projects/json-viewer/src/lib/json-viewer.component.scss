@@ -52,6 +52,75 @@
     background: var(--jv-selected);
   }
 
+  // Propiedad que se arrastra, y la línea que marca dónde se soltaría
+  &--dragging,
+  &--dragging * {
+    cursor: grabbing !important;
+    user-select: none;
+  }
+
+  &__block {
+    position: relative;
+
+    &--dragged {
+      opacity: 0.45;
+    }
+  }
+
+  &__drop {
+    position: absolute;
+    top: -1px;
+    right: 0.5rem;
+    z-index: 1;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--jv-primary);
+    pointer-events: none;
+
+    &--after {
+      top: auto;
+      bottom: -1px;
+    }
+  }
+
+  // Asa para arrastrar: en el hueco de la sangría, al pasar el ratón por la línea
+  &__grip {
+    @include reset-button;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1rem;
+    height: 1.1rem;
+    border-radius: 3px;
+    color: var(--jv-muted);
+    opacity: 0;
+    cursor: grab;
+    touch-action: none;
+
+    svg {
+      width: 0.5rem;
+      height: 0.8rem;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+    }
+
+    &:focus-visible {
+      opacity: 1;
+      outline: 1px solid var(--jv-primary);
+    }
+
+    // Sin ratón no se puede pasar por encima: siempre a la vista
+    @media (hover: none) {
+      opacity: 0.6;
+    }
+  }
+
+  &__line:hover &__grip {
+    opacity: 1;
+  }
+
   // Tramo de [regions]: fondo gris y raya a la izquierda; anidados, el fondo se suma y se oscurece.
   &__block--region {
     background: var(--jv-region-bg);
@@ -122,6 +191,32 @@
         color: var(--jv-primary);
         font-weight: 700;
         opacity: 1;
+      }
+    }
+
+    // No es común a los elementos que se editan a la vez: en gris, con sus controles desactivados
+    &--locked {
+      --jv-key: var(--jv-muted);
+      --jv-string: var(--jv-muted);
+      --jv-number: var(--jv-muted);
+      --jv-boolean: var(--jv-muted);
+
+      > :not(.jv__ln) {
+        opacity: 0.5;
+      }
+
+      .jv__field,
+      .jv__field:hover {
+        border-color: transparent;
+        color: var(--jv-muted);
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .jv__checkbox,
+      .jv__swatch {
+        filter: grayscale(1);
+        cursor: not-allowed;
       }
     }
 
@@ -221,6 +316,8 @@
   }
 
   &__indent {
+    display: inline-flex;
+    justify-content: flex-end;
     flex: 0 0 auto;
   }
 
@@ -273,6 +370,10 @@
 
     &:hover {
       text-decoration: underline;
+    }
+
+    &--movable {
+      user-select: none;
     }
   }
 
@@ -430,6 +531,15 @@
   gap: 0.5rem;
   padding: 0 0.5rem 0.5rem;
 
+  // En la edición visual solo tiene la barra, que se queda abajo mientras se desplaza el árbol
+  &--visual {
+    position: sticky;
+    bottom: 0;
+    left: 0;
+    z-index: 2;
+    background: var(--jv-gutter-bg);
+  }
+
   // Marco del editor: números de línea + textarea, con un único borde
   &__editor {
     display: flex;
@@ -454,27 +564,68 @@
     display: flex;
     flex-direction: column;
     flex: 0 0 auto;
-    min-width: 2.25rem;
-    padding: 0.5rem 0.6rem 0.5rem 0.25rem;
+    padding: 0.5rem 0.2rem 0.5rem 0.25rem;
     border-right: 1px solid var(--jv-border);
     color: var(--jv-muted);
-    opacity: 0.75;
     font-family: var(--jv-font);
     font-size: 0.8rem;
     line-height: 1.55;
-    text-align: right;
     user-select: none;
 
     &--error,
     &--warning {
       color: var(--jv-error);
       font-weight: 700;
-      opacity: 1;
     }
 
     &--warning {
       color: var(--jv-warning);
     }
+  }
+
+  // Una línea: su número y, si abre un bloque, la flecha de contraerlo
+  &__row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    height: 1.24rem;
+    padding-right: 1.1rem;
+    scroll-margin-block: 3.5rem;
+  }
+
+  &__number {
+    min-width: 1.4rem;
+    text-align: right;
+    opacity: 0.75;
+  }
+
+  &__ln--error &__number,
+  &__ln--warning &__number {
+    opacity: 1;
+  }
+
+  &__toggle {
+    @include reset-button;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin-right: -1.1rem;
+    border-radius: 4px;
+    color: var(--jv-muted);
+
+    &:hover {
+      background: var(--jv-badge-bg);
+      color: var(--jv-primary);
+    }
+  }
+
+  // «…» de un bloque contraído. Sin relleno ni borde: taparían las llaves o cambiarían el ancho del texto
+  &__fold {
+    border-radius: 2px;
+    background: var(--jv-text-selection);
+    color: var(--jv-primary);
   }
 
   // Capa de colores (detrás) + área de texto (encima, letra transparente)
@@ -567,16 +718,52 @@
   }
 
   &__status {
-    flex: 1;
+    flex: 1 1 7rem;
     min-width: 0;
     color: var(--jv-string);
 
-    &--error {
-      color: var(--jv-error);
+    &--group {
+      color: var(--jv-primary);
     }
 
     &--warning {
       color: var(--jv-warning);
+    }
+
+    &--error {
+      color: var(--jv-error);
+    }
+  }
+
+  // Visual o texto
+  &__modes {
+    display: flex;
+    flex: 0 0 auto;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--jv-badge-bg);
+  }
+
+  &__mode {
+    @include reset-button;
+    padding: 0.15rem 0.6rem;
+    border-radius: 4px;
+    color: var(--jv-muted);
+
+    &:hover:not(:disabled),
+    &:focus-visible {
+      color: var(--jv-primary);
+    }
+
+    &--active {
+      background: var(--jv-gutter-bg);
+      box-shadow: 0 0 0 1px var(--jv-border);
+      color: var(--jv-primary);
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: default;
     }
   }
 
@@ -625,9 +812,11 @@
   left: 0;
   z-index: 2;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.35rem;
-  height: 2rem;
+  align-items: center;
+  min-height: 2rem;
   padding: 0 0.5rem 0.35rem;
   background: var(--jv-gutter-bg);
   font-size: 0.8rem;
@@ -637,23 +826,60 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2.1rem;
-    border: 1px solid var(--jv-border);
-    border-radius: 6px;
+    position: relative;
+    width: 28px;
+    border-radius: 8px;
+    background: var(--jv-gutter-bg);
+    transition: background-color 0.2s ease;
 
-    &:hover,
-    &:focus-visible {
-      border-color: var(--jv-primary);
+    // El borde, aparte: así se atenúa sin atenuar el botón
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border: 1px solid var(--jv-muted);
+      border-radius: inherit;
+      opacity: 0.4;
+      transition: opacity 0.2s ease, border-color 0.2s ease;
+    }
+
+    .jv-tools__icon {
+      width: 17px;
+      height: 17px;
+      stroke-width: 1.1;
+      transition: color 0.2s ease;
+    }
+
+    // Sin nada que deshacer o rehacer
+    &--disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    &:not(.jv-tools__open--disabled):hover,
+    &:not(.jv-tools__open--disabled):focus-visible {
+      background: var(--jv-primary);
+
+      &::after {
+        border-color: var(--jv-primary);
+        opacity: 1;
+      }
 
       .jv-tools__icon {
-        color: var(--jv-primary);
+        color: #fff;
       }
     }
   }
 
+  &__open,
+  &__panel {
+    box-sizing: border-box;
+    height: 28px;
+  }
+
   &__panel {
     flex: 1;
-    min-width: 0;
+    min-width: min(15rem, 100%);
     display: flex;
     align-items: center;
     gap: 0.35rem;
@@ -742,5 +968,94 @@
     border-radius: 4px;
     background: var(--jv-primary);
     color: #fff;
+  }
+}
+
+// Línea de expansión: un control deslizante con el nivel dentro del círculo
+.jv-levels {
+  --jv-thumb: 1.15rem;
+
+  flex: 0 1 13rem;
+  min-width: 6rem;
+  margin-right: auto;
+  color: var(--jv-muted);
+
+  // En reposo se ve difuminada, y nítida al usarla. En una pantalla táctil no hay ratón: siempre nítida
+  @media (hover: hover) {
+    opacity: 0.4;
+    transition: opacity 0.2s ease;
+
+    &:hover,
+    &:active {
+      opacity: 1;
+    }
+
+    // Aparte: un navegador sin :has descartaría también las de arriba
+    &:has(:focus-visible) {
+      opacity: 1;
+    }
+  }
+
+  &__line {
+    position: relative;
+    height: var(--jv-thumb);
+    margin: 0 0.9rem;
+
+    // La línea, con un tope en cada extremo
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 50% calc(var(--jv-thumb) / 2) 0;
+      border: 1.5px solid currentColor;
+      border-bottom: 0;
+      opacity: 0.6;
+    }
+  }
+
+  &__thumb {
+    position: absolute;
+    top: 0;
+    left: calc(var(--jv-level) * (100% - var(--jv-thumb)));
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: var(--jv-thumb);
+    height: var(--jv-thumb);
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+    background: var(--jv-gutter-bg);
+    font-size: 0.66rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  // El control del navegador va encima, transparente: se arrastra, y se mueve con las flechas del teclado
+  &__input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  &__line:hover &__thumb,
+  &__line:active &__thumb {
+    border-color: var(--jv-primary);
+    color: var(--jv-primary);
+  }
+
+  &__line:has(:focus-visible) &__thumb {
+    border-color: var(--jv-primary);
+    color: var(--jv-primary);
+    box-shadow: 0 0 0 3px var(--jv-selected);
+  }
+
+  &__ends {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.66rem;
+    line-height: 1.2;
   }
 }
