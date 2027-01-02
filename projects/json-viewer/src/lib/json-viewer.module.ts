@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { NgModule } from '@angular/core';
-import { JsonViewerComponent } from './json-viewer.component';
+import { JsonViewerComponent } from './components/json-viewer/json-viewer.component';
 
 @NgModule({
   declarations: [JsonViewerComponent],

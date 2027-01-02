@@ -1,9 +1,9 @@
-import { JvSortDirection } from './models/property-move.model';
-import { JV_TEXTS_ES, jvFormat } from './json-viewer.i18n';
-import { DuplicateKey, DuplicateKeyLevel, JvTextError, JvTextLevel, JvTextLocation } from './models/json-check.model';
-import { JvNode } from './models/node.model';
-import { JvHighlightSegment, JvTextPart } from './models/search.model';
-import { JvTexts } from './models/texts.model';
+import { JvSortDirection } from '../models/property-move.model';
+import { JV_TEXTS_ES, jvFormat } from '../i18n/json-viewer.i18n';
+import { DuplicateKey, DuplicateKeyLevel, JvTextError, JvTextLevel, JvTextLocation } from '../models/json-check.model';
+import { JvNode } from '../models/node.model';
+import { JvHighlightSegment, JvTextPart } from '../models/search.model';
+import { JvTexts } from '../models/texts.model';
 
 /**
  * Utilidades del visor JSON: funciones puras (no dependen de Angular ni del

@@ -1,6 +1,6 @@
-import { JvSchemaEvaluation, JvSchemaIssue, JvSchemaRecord } from './models/schema-evaluation.model';
-import { JvSchema, JvSchemaObject } from './models/schema.model';
-import { escapeSegment, jsonEquals } from './json-viewer.utils';
+import { JvSchemaEvaluation, JvSchemaIssue, JvSchemaRecord } from '../models/schema-evaluation.model';
+import { JvSchema, JvSchemaObject } from '../models/schema.model';
+import { escapeSegment, jsonEquals } from '../utils/json-viewer.utils';
 
 /** Dirección de un esquema sin `$id`. */
 const DEFAULT_BASE = 'https://json-viewer.invalid/schema';

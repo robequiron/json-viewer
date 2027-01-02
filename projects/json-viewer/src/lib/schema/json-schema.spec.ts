@@ -1,8 +1,8 @@
 import { JsonSchemaEvaluator } from './json-schema.evaluator';
 import { buildSchemaFields, identifierIssues, newArrayItem } from './json-schema.fields';
-import { changeAtPointer, jsonEquals, parseCssColor, pointerLocations, valueAtPointer } from './json-viewer.utils';
-import { JvSchemaField } from './models/schema-field.model';
-import { JvSchema } from './models/schema.model';
+import { changeAtPointer, jsonEquals, parseCssColor, pointerLocations, valueAtPointer } from '../utils/json-viewer.utils';
+import { JvSchemaField } from '../models/schema-field.model';
+import { JvSchema } from '../models/schema.model';
 
 describe('json-schema', () => {
   /** Errores como "puntero texto". */

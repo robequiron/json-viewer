@@ -1,5 +1,5 @@
 import { draftBlocks, JsonDraft, textChange } from './json-draft';
-import { highlightJson } from './json-viewer.utils';
+import { highlightJson } from '../utils/json-viewer.utils';
 
 const TEXT = JSON.stringify({ items: [{ id: 1 }, { id: 1 }, { id: 2 }], title: 'a{b' }, null, 2);
 

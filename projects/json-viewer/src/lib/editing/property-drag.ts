@@ -1,4 +1,4 @@
-import { JvDropTarget, JvPropertyDragStart } from './models/property-move.model';
+import { JvDropTarget, JvPropertyDragStart } from '../models/property-move.model';
 
 /** Lo que hay que mover el puntero para que sea un arrastre y no una pulsación, en píxeles. */
 const DRAG_THRESHOLD = 4;

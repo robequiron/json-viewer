@@ -12,28 +12,28 @@ import {
   Output,
   SimpleChanges,
 } from "@angular/core";
-import { JV_I18N, JV_TEXTS, JV_TEXTS_ES, jvFormat, jvPlural } from "./json-viewer.i18n";
-import { JvCopyEvent } from "./models/copy.model";
-import { JvDraftLine, JvTextRange } from "./models/draft.model";
-import { JvEditGroup } from "./models/edit-group.model";
-import { JvEditMode } from "./models/edit-mode.model";
-import { JvLineAction, JvLineActionEvent } from "./models/line-action.model";
-import { JvEmittedChange } from "./models/history.model";
-import { JvDropTarget, JvSortDirection } from "./models/property-move.model";
-import { JvRegion } from "./models/region.model";
-import { JvTextError } from "./models/json-check.model";
-import { JvNode } from "./models/node.model";
-import { JvHighlightSegment, JvMatch } from "./models/search.model";
-import { JvSchemaIssue } from "./models/schema-evaluation.model";
-import { JvSchemaField } from "./models/schema-field.model";
-import { JvSchema } from "./models/schema.model";
-import { JvTexts } from "./models/texts.model";
-import { JvTool } from "./models/tool.model";
-import { JsonDraft, textChange } from "./json-draft";
-import { JsonHistory } from "./json-history";
-import { PropertyDrag } from "./property-drag";
-import { isJsonObject, JsonSchemaEvaluator } from "./json-schema.evaluator";
-import { buildSchemaFields, identifierIssues, newArrayItem } from "./json-schema.fields";
+import { JV_I18N, JV_TEXTS, JV_TEXTS_ES, jvFormat, jvPlural } from "../../i18n/json-viewer.i18n";
+import { JvCopyEvent } from "../../models/copy.model";
+import { JvDraftLine, JvTextRange } from "../../models/draft.model";
+import { JvEditGroup } from "../../models/edit-group.model";
+import { JvEditMode } from "../../models/edit-mode.model";
+import { JvLineAction, JvLineActionEvent } from "../../models/line-action.model";
+import { JvEmittedChange } from "../../models/history.model";
+import { JvDropTarget, JvSortDirection } from "../../models/property-move.model";
+import { JvRegion } from "../../models/region.model";
+import { JvTextError } from "../../models/json-check.model";
+import { JvNode } from "../../models/node.model";
+import { JvHighlightSegment, JvMatch } from "../../models/search.model";
+import { JvSchemaIssue } from "../../models/schema-evaluation.model";
+import { JvSchemaField } from "../../models/schema-field.model";
+import { JvSchema } from "../../models/schema.model";
+import { JvTexts } from "../../models/texts.model";
+import { JvTool } from "../../models/tool.model";
+import { JsonDraft, textChange } from "../../editing/json-draft";
+import { JsonHistory } from "../../editing/json-history";
+import { PropertyDrag } from "../../editing/property-drag";
+import { isJsonObject, JsonSchemaEvaluator } from "../../schema/json-schema.evaluator";
+import { buildSchemaFields, identifierIssues, newArrayItem } from "../../schema/json-schema.fields";
 import {
   buildNode,
   changeAtPointer,
@@ -54,7 +54,7 @@ import {
   sortProperties,
   splitMatches,
   valueAtPointer,
-} from "./json-viewer.utils";
+} from "../../utils/json-viewer.utils";
 
 /** Máximo de acciones propias por línea; las demás se ignoran con un aviso en la consola. */
 export const JV_MAX_LINE_ACTIONS = 4;

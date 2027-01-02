@@ -1,5 +1,5 @@
-import { JvDraftBlock, JvDraftEdit, JvDraftLine, JvTextChange, JvTextRange } from './models/draft.model';
-import { JvHighlightSegment } from './models/search.model';
+import { JvDraftBlock, JvDraftEdit, JvDraftLine, JvTextChange, JvTextRange } from '../models/draft.model';
+import { JvHighlightSegment } from '../models/search.model';
 
 /** Lo que se ve en lugar del contenido de un bloque contraído. Un solo carácter: el cursor no puede quedar dentro. */
 export const JV_FOLD_PLACEHOLDER = '…';

@@ -1,8 +1,8 @@
 import { isJsonObject, JsonSchemaEvaluator } from './json-schema.evaluator';
-import { escapeSegment, JV_ROOT_KEY, jsonEquals, parseCssColor, primitiveDisplay } from './json-viewer.utils';
-import { JvSchemaIssue, JvSchemaRecord } from './models/schema-evaluation.model';
-import { JvSchemaControl, JvSchemaField, JvSchemaOption, JvSchemaTraits } from './models/schema-field.model';
-import { JvSchema, JvSchemaObject } from './models/schema.model';
+import { escapeSegment, JV_ROOT_KEY, jsonEquals, parseCssColor, primitiveDisplay } from '../utils/json-viewer.utils';
+import { JvSchemaIssue, JvSchemaRecord } from '../models/schema-evaluation.model';
+import { JvSchemaControl, JvSchemaField, JvSchemaOption, JvSchemaTraits } from '../models/schema-field.model';
+import { JvSchema, JvSchemaObject } from '../models/schema.model';
 
 /** Niveles que se rellenan al crear un elemento nuevo: corta los esquemas que se contienen a sí mismos. */
 const MAX_NEW_ITEM_DEPTH = 8;

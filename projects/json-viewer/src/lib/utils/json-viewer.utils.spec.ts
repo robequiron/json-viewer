@@ -1,4 +1,4 @@
-import { JV_TEXTS_EN } from './json-viewer.i18n';
+import { JV_TEXTS_EN } from '../i18n/json-viewer.i18n';
 import {
   buildNode,
   duplicateKeysError,
@@ -15,7 +15,7 @@ import {
   splitMatches,
   valueAtPointer,
 } from './json-viewer.utils';
-import { JvNode } from './models/node.model';
+import { JvNode } from '../models/node.model';
 
 /** Árbol completo de un valor, como lo construye el componente. */
 function buildTree(value: unknown): JvNode {

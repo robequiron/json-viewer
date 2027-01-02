@@ -1,13 +1,13 @@
 import { ChangeDetectionStrategy, Component, ViewChild } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { JsonViewerComponent } from './json-viewer.component';
-import { JV_TEXTS, JV_TEXTS_EN } from './json-viewer.i18n';
-import { JsonViewerModule } from './json-viewer.module';
-import { JvCopyEvent } from './models/copy.model';
-import { JvLineAction, JvLineActionEvent } from './models/line-action.model';
-import { JvRegion } from './models/region.model';
-import { JvSchema } from './models/schema.model';
-import { JvTexts } from './models/texts.model';
+import { JV_TEXTS, JV_TEXTS_EN } from '../../i18n/json-viewer.i18n';
+import { JsonViewerModule } from '../../json-viewer.module';
+import { JvCopyEvent } from '../../models/copy.model';
+import { JvLineAction, JvLineActionEvent } from '../../models/line-action.model';
+import { JvRegion } from '../../models/region.model';
+import { JvSchema } from '../../models/schema.model';
+import { JvTexts } from '../../models/texts.model';
 
 const SAMPLE = {
   config: { columns: [{ name: 'uno' }, { name: 'dos' }], visible: true },

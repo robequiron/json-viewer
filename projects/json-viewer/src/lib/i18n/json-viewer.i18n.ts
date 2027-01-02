@@ -1,7 +1,7 @@
 import { InjectionToken } from '@angular/core';
-import en from './i18n/en.json';
-import es from './i18n/es.json';
-import { JvPlural, JvTexts } from './models/texts.model';
+import en from './en.json';
+import es from './es.json';
+import { JvPlural, JvTexts } from '../models/texts.model';
 
 export const JV_TEXTS_ES: JvTexts = es;
 export const JV_TEXTS_EN: JvTexts = en;
